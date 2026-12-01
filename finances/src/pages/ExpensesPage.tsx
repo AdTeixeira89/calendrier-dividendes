@@ -139,6 +139,8 @@ export function ExpensesPage() {
         </Card>
       )}
 
+      {space === COMMON_SPACE && <BudgetSection month={month} />}
+
       {canWrite && (
         <Button icon={<Plus size={18} />} onClick={() => setParams((p) => new URLSearchParams({ ...Object.fromEntries(p), ajouter: '1' }))}>
           Ajouter une dépense
@@ -217,8 +219,6 @@ export function ExpensesPage() {
           </p>
         )}
       </Card>
-
-      {space === COMMON_SPACE && <BudgetSection month={month} />}
 
       {categories !== undefined && (
         <ExpenseFormSheet
