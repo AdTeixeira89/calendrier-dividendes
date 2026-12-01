@@ -1385,7 +1385,7 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     await p.click('[data-atap]'); await p.waitForSelector('#cdYes'); ok(/non confirmée/.test(await p.locator('.modal').last().innerText()), 'réserve affichée : détachement non confirmé'); await p.click('#cdYes'); await p.waitForTimeout(600);
     let st = await storeOf(p), nom = st.holdings.find((x) => x.id === 'ainom'); eq([nom.quantity, Math.round(nom.avgCost * 1e4) / 1e4], [33, Math.round(150 * 30 / 33 * 1e4) / 1e4], 'nominatif : 30 + 3 gratuites ; PRU = coût inchangé / 33'); eq(st.holdings.find((x) => x.id === 'aidg').quantity, 16, 'DEGIRO jamais modifié par l\'opération du nominatif');
     eq(st.attribApplied.length, 1, 'trace de l\'opération'); ok(/Déjà appliquée/.test(await p.locator('.modal').innerText()), 'statut « Déjà appliquée »'); eq(await p.locator('[data-atap]').count(), 0, 'plus de bouton : pas d\'application en double');
-    await p.fill('.at-rc', '1,25'); await p.locator('.at-rc').press('Tab'); await p.waitForTimeout(300); st = await storeOf(p); eq([st.attribApplied[0].rompuCash, (st.payments || []).map((x) => [x.kind, x.gross])], [1.25, [['rompu', 1.25]]], 'indemnité de rompus enregistrée comme revenu « rompu » (pas un dividende)');
+    await p.fill('.at-rc', '1,25'); await p.locator('.at-rc').dispatchEvent('change'); await p.waitForTimeout(500); st = await storeOf(p); eq([st.attribApplied[0].rompuCash, (st.payments || []).map((x) => [x.kind, x.gross])], [1.25, [['rompu', 1.25]]], 'indemnité de rompus enregistrée comme revenu « rompu » (pas un dividende)');
     await p.click('#atCons'); await p.waitForSelector('text=vue consolidée'); const cons = (await p.locator('.modal').last().innerText()).replace(/\s+/g, ' '); ok(/DEGIRO/.test(cons) && /Air Liquide Nominatif Pur/.test(cons) && /Total consolidé/.test(cons) && /49/.test(cons), 'vue consolidée : comptes distincts + total (16 + 33 = 49) : ' + cons.slice(0, 300));
     await p.click('.modal:last-of-type [data-close]').catch(() => {}); await p.waitForTimeout(200);
     await p.reload(); await p.waitForTimeout(800); st = await storeOf(p); eq([st.holdings.find((x) => x.id === 'ainom').quantity, st.attribApplied.length, st.transactions.filter((x) => x.holdingId === 'ainom').length], [33, 1, 2], 'après rechargement : inchangé, sans doublon'); eq(p.errors, [], 'aucune erreur JS');
@@ -1411,7 +1411,7 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     const seed = SEED(0); seed.holdings = [h]; seed.transactions = [{ id: 't1', holdingId: 'ai', date: '2026-02-10', type: 'buy', qty: 30, price: 150, fees: 0, currency: 'EUR', amountAcct: 4500, acctCur: 'EUR', source: 'manual' },
       { id: 'g1', holdingId: 'ai', date: '2026-06-10', type: 'buy', corp: true, freeShares: true, qty: 3, price: null, fees: 0, currency: 'EUR', amountAcct: 0, acctCur: 'EUR', source: 'manual' }];
     const p = await device({ guest: true, seed }); await p.open(); await p.evaluate(() => openBuysModal('ai')); await p.waitForSelector('.at-rt');
-    ok(/Déjà appliquée/.test(await p.locator('.modal').innerText()), 'attribution reconnue comme déjà appliquée'); await p.fill('.at-rt', '1,25'); await p.locator('.at-rt').press('Tab'); await p.waitForTimeout(300);
+    ok(/Déjà appliquée/.test(await p.locator('.modal').innerText()), 'attribution reconnue comme déjà appliquée'); await p.fill('.at-rt', '1,25'); await p.locator('.at-rt').dispatchEvent('change'); await p.waitForTimeout(500);
     const st = await storeOf(p); eq([st.transactions.find((x) => x.id === 'g1').rompuCash, (st.payments || []).map((x) => x.kind), st.holdings[0].quantity], [1.25, ['rompu'], 33], 'indemnité enregistrée sur l\'opération et comme revenu « rompu », position inchangée');
     await p.click('#atCons'); await p.waitForSelector('text=vue consolidée'); ok(/1,25/.test(await p.locator('.modal').last().innerText()), 'reprise dans la vue consolidée'); eq(p.errors, [], 'aucune erreur JS');
   });
@@ -1425,7 +1425,7 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     await p.evaluate(() => openBuysModal('ainom')); await p.waitForSelector('#atMode'); ok(/Automatique : Au nominatif/.test(await p.locator('#atMode option').first().innerText()) && /Air Liquide Nominatif Pur/.test(await p.locator('#atMode option').first().innerText()), 'mode « nominatif » déduit du nom du portefeuille');
     ok(await p.locator('[data-atap]').count() === 1, 'attribution proposée pour le nominatif'); await p.click('[data-atap]'); await p.waitForSelector('#cdYes'); await p.click('#cdYes'); await p.waitForTimeout(600);
     let st = await storeOf(p); eq([st.holdings.find((x) => x.id === 'ainom').quantity, st.holdings.find((x) => x.id === 'aidg').quantity], [33, 16], 'seul le nominatif pur est modifié (30 + 3), DEGIRO inchangé');
-    await p.waitForSelector('.at-rc'); await p.fill('.at-rc', '2,10'); await p.locator('.at-rc').press('Tab'); await p.waitForTimeout(300); st = await storeOf(p); eq([st.attribApplied[0].holdingId, st.attribApplied[0].rompuCash, (st.payments || []).map((x) => [x.holdingId, x.kind])], ['ainom', 2.1, [['ainom', 'rompu']]], 'indemnité de rompus rattachée au portefeuille nominatif pur, libellé « rompu »');
+    await p.waitForSelector('.at-rc'); await p.fill('.at-rc', '2,10'); await p.locator('.at-rc').dispatchEvent('change'); await p.waitForTimeout(500); st = await storeOf(p); eq([st.attribApplied[0].holdingId, st.attribApplied[0].rompuCash, (st.payments || []).map((x) => [x.holdingId, x.kind])], ['ainom', 2.1, [['ainom', 'rompu']]], 'indemnité de rompus rattachée au portefeuille nominatif pur, libellé « rompu »');
     await p.evaluate(() => openBuysModal('aidg')); await p.waitForSelector('#atMode'); ok(/Automatique : Au porteur/.test(await p.locator('#atMode option').first().innerText()), 'DEGIRO : porteur, déduit du nom'); eq(p.errors, [], 'aucune erreur JS');
   });
 
@@ -1437,7 +1437,7 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     const p = await device({ guest: true, seed, viewport: { width: 1200, height: 1500 } }); p.setDefaultTimeout(25000); await p.open();
     await p.evaluate(() => openBuysModal('ainom')); await p.waitForSelector('#fsRompu'); await p.fill('#fsDate', '2026-06-10'); await p.fill('#fsQty', '3'); await p.fill('#fsRompu', '2,10'); await p.click('#fsAdd'); await p.waitForTimeout(600);
     let st = await storeOf(p); eq([st.holdings.find((x) => x.id === 'ainom').quantity, st.payments.map((x) => [x.holdingId, x.kind, x.gross, x.payDate])], [33, [['ainom', 'rompu', 2.1, '2026-06-10']]], 'indemnité enregistrée sur le nominatif pur (revenu), position mise à jour');
-    ok(await p.locator('.at-rt').count() === 1, 'champ « indemnité » aussi sur la ligne de l\'attribution'); await p.fill('.at-rt', '2,50'); await p.locator('.at-rt').press('Tab'); await p.waitForTimeout(300); st = await storeOf(p); eq([st.payments.length, st.payments[0].gross], [1, 2.5], 'modifiée, sans doublon');
+    ok(await p.locator('.at-rt').count() === 1, 'champ « indemnité » aussi sur la ligne de l\'attribution'); await p.fill('.at-rt', '2,50'); await p.locator('.at-rt').dispatchEvent('change'); await p.waitForTimeout(500); st = await storeOf(p); eq([st.payments.length, st.payments[0].gross], [1, 2.5], 'modifiée, sans doublon');
     await p.evaluate(() => { view.divTab = 'history'; view.account = 'nom'; go('dividends'); }); await p.waitForTimeout(500); const hist = (await p.locator('#page').innerText()).replace(/\s+/g, ' '); ok(/Indemnisation des rompus/i.test(hist) && /Régularisation rompus/.test(hist) && /2,50/.test(hist), 'historique du portefeuille nominatif pur : « Indemnisation des rompus » 2,50 € : ' + hist.slice(0, 300));
     await p.evaluate(() => { view.account = 'dg'; renderPage(); }); await p.waitForTimeout(400); ok(!/Indemnisation des rompus/i.test(await p.locator('#page').innerText()), 'absente de l\'historique DEGIRO'); eq(p.errors, [], 'aucune erreur JS');
   });
@@ -1500,6 +1500,18 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     await p.selectOption('#sAutoMin', '15'); await p.waitForTimeout(200); eq((await storeOf(p)).settings.autoRefreshMin, 15, 'choix enregistré'); eq([await stale(10), await stale(20)], [false, true], '15 min : 10 min = à jour, 20 min = périmé');
     await p.selectOption('#sAutoMin', '720'); eq([await stale(300), await stale(800)], [false, true], '12 h : 5 h = à jour, 13 h = périmé');
     await p.evaluate(() => { state.settings.autoRefreshMin = 7; }); eq(await p.evaluate(() => refreshEveryMin()), 60, 'valeur inconnue : retour à 1 h'); eq(p.errors, [], 'aucune erreur JS');
+  });
+
+  await test('cours à vérifier : un cours très éloigné du prix de revient ou du dernier cours historique (erreur de devise / de place de cotation) est signalé dans la cloche, sans rien corriger', async () => {
+    RELAY.old = false;
+    const base = { type: 'stock', instrumentType: 'EQUITY', currency: 'EUR', costCurrency: 'EUR', logo: null, source: 'manual', addedAt: '2025-01-01', account: 'main', dividend: { none: true } };
+    const seed = SEED(0); seed.holdings = [Object.assign({}, base, { id: 'c', ticker: 'C7A0.F', displayTicker: 'C7A0.F', name: 'CATL', quantity: 70, avgCost: 60.64, price: 378, prevClose: 369.8, prevCloseAt: '2026-11-09' }),
+      Object.assign({}, base, { id: 'n', ticker: 'NOR', displayTicker: 'NOR', name: 'Normale', quantity: 10, avgCost: 100, price: 120 }),
+      Object.assign({}, base, { id: 'h', ticker: 'HST', displayTicker: 'HST', name: 'Historique', quantity: 10, avgCost: 30, price: 380, hist: { from: '2026-01', c: [38, 40, 41, 42, 42, 43, 41, 40, 42, 42, 380] } })];
+    const p = await device({ guest: true, seed }); await p.open(); await p.evaluate(() => go('portfolio')); await p.waitForTimeout(400);
+    const s = await p.evaluate(() => priceSuspects().map((x) => [x.h.id, x.why])); eq(s.map((x) => x[0]).sort(), ['c', 'h'], 'CATL (6,2 × le prix de revient) et « Historique » (cours 380 pour un historique à 42) signalés ; la position normale non'); ok(/fois votre prix de revient/.test(s.find((x) => x[0] === 'c')[1]) && /dernier cours historique/.test(s.find((x) => x[0] === 'h')[1]), 'raisons : ' + JSON.stringify(s));
+    const note = await bellOpen(p); ok(/Cours à vérifier : CATL/.test(note) && /devise/.test(note), 'notification dans la cloche : ' + note.slice(0, 300)); await bellClose(p);
+    eq((await storeOf(p)).holdings.find((x) => x.id === 'c').price, 378, 'rien n\'est corrigé automatiquement'); eq(p.errors, [], 'aucune erreur JS');
   });
 
   await test('dividendes dus : positions détenues ET clôturées, achats datés ; un brouillon n\'est pas un versement réel ; rien n\'est enregistré et rien n\'est ajouté au perçu', async () => {

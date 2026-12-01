@@ -636,13 +636,25 @@
       }
       if (nowB === null) { nowB = convert(q * h.price, cur); prevB = convert(q * h.prevClose, cur); }
       if (nowB === null || prevB === null) { missing.push(name); rows.push({ id: h.id, name, cur, qty: q, price: h.price, prevClose: h.prevClose, delta: null, why: 'taux de change indisponible' }); return; }
-      let a = nowB - prevB, bought = 0;
+      let a = nowB - prevB, bought = 0, boughtTx = null, boughtSkip = null;
       if (consistent) {            // achats faits depuis la clôture précédente : gain depuis leur prix d'achat (prix connu, même devise)
-        const gain = txs.filter((t) => t.type === 'buy' && t.date > h.prevCloseAt && num(t.price) > 0 && (t.currency || cur) === cur).reduce((s, t) => s + num(t.qty) * (h.price - num(t.price)), 0);
-        const g = gain ? convert(gain, cur) : 0; if (g !== null && g) { a += g; bought = g; }
+        /* Seuls de VRAIS achats nets de la journée comptent : ni opération d'ouverture / approximative, ni livraison gratuite, ni achat compensé par une vente depuis la clôture
+           précédente (la quantité détenue n'a alors pas augmenté), ni prix d'achat sans rapport avec le cours (devise différente, erreur de saisie : écart de plus de 40 %).
+           Sinon l'achat n'est pas compté et la raison est affichée : jamais un gain inventé. */
+        const after = txs.filter((t) => t.date > h.prevCloseAt), buys = after.filter((t) => t.type === 'buy'), sells = after.filter((t) => t.type === 'sell');
+        if (buys.length) {
+          const real = buys.filter((t) => !t.opening && !t.approx && !t.corp && num(t.price) > 0 && (t.currency || cur) === cur), sumB = buys.reduce((s, t) => s + num(t.qty), 0), sumS = sells.reduce((s, t) => s + num(t.qty), 0), net = num(h.quantity) - q;
+          const plausible = real.every((t) => { const r = h.price / num(t.price); return r > 0.6 && r < 1.67; });
+          if (real.length !== buys.length || sumS > 1e-9 || !(net > 1e-9) || Math.abs(sumB - net) > 1e-6 * Math.max(1, net) || !plausible) {
+            boughtSkip = { reason: real.length !== buys.length ? 'opération d\'ouverture, livraison gratuite ou prix / devise d\'achat inexploitable' : sumS > 1e-9 || !(net > 1e-9) ? 'achat compensé par une vente depuis la clôture précédente' : !plausible ? 'prix d\'achat sans rapport avec le cours (devise ?)' : 'quantités incohérentes', txs: buys.map((t) => ({ date: t.date, qty: num(t.qty), price: num(t.price) || null, cur: t.currency || cur })) };
+          } else {
+            const gain = real.reduce((s, t) => s + num(t.qty) * (h.price - num(t.price)), 0);
+            const g = gain ? convert(gain, cur) : 0; if (g !== null && g) { a += g; bought = g; boughtTx = real.map((t) => ({ date: t.date, qty: num(t.qty), price: num(t.price), cur })); }
+          }
+        }
       }
       amount += a; base += prevB; cnt++; if (!asOf || h.prevCloseAt > asOf) asOf = h.prevCloseAt;
-      rows.push({ id: h.id, name, cur, qty: q, price: h.price, prevClose: h.prevClose, prevCloseAt: h.prevCloseAt, priceAt: h.priceAt || null, delta: a, pct: prevB > 0 ? a / prevB : null, fx: fxUsed, bought });
+      rows.push({ id: h.id, name, cur, qty: q, price: h.price, prevClose: h.prevClose, prevCloseAt: h.prevCloseAt, priceAt: h.priceAt || null, delta: a, pct: prevB > 0 ? a / prevB : null, fx: fxUsed, bought, boughtTx, boughtSkip });
     });
     return { amount, pct: base > 0 ? amount / base : null, count: cnt, total, missing, noPru, prevDate: asOf, rows };
   }

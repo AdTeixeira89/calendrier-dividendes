@@ -1267,6 +1267,25 @@ function attribAutoRun() {
   }
 }
 
+/* COURS À VÉRIFIER : un cours très éloigné du dernier cours historique (même source) ou, à devise identique, du prix de revient est le plus souvent une erreur de DEVISE ou de PLACE DE
+   COTATION (ex. cours de Hong Kong en HKD lu comme des euros : +500 % de plus-value et une valeur de portefeuille surestimée). Seul un signalement : rien n'est corrigé tout seul. */
+function priceSuspects() {
+  const out = [];
+  (state.holdings || []).forEach((h) => {
+    if (h.marketOff || h.listing === 'delisted' || !(Number(h.price) > 0) || !(Number(h.quantity) > 0)) return;
+    const cur = h.currency || 'EUR', costCur = h.costCurrency || cur, hs = h.hist; let why = null;
+    const dc = hs && hs.d && hs.d.c && hs.d.c.length ? hs.d.c[hs.d.c.length - 1] : null, mc = hs && hs.c && hs.c.length > 1 ? hs.c[hs.c.length - 2] : null, ref = dc > 0 ? dc : (mc > 0 ? mc : null);
+    if (ref && (h.price / ref > 3 || h.price / ref < 1 / 3)) why = 'le cours enregistré (' + fmtMoney(h.price, cur) + ') est ' + (h.price > ref ? 'bien plus élevé' : 'bien plus bas') + ' que le dernier cours historique du même actif (' + fmtMoney(ref, cur) + ')';
+    else if (Number(h.avgCost) > 0 && costCur === cur && (h.price / Number(h.avgCost) > 5 || h.price / Number(h.avgCost) < 0.15)) why = 'le cours enregistré (' + fmtMoney(h.price, cur) + ') est ' + fmtNum(h.price / Number(h.avgCost), 1) + ' fois votre prix de revient (' + fmtMoney(h.avgCost, costCur) + ')';
+    if (why) out.push({ h, why });
+  });
+  return out;
+}
+function priceSuspectNotices() {
+  return priceSuspects().map(({ h, why }) => ({ id: 'pxsus:' + h.id + ':' + Math.round(h.price), level: 'warn', title: 'Cours à vérifier : ' + (h.name || h.displayTicker || h.ticker),
+    body: 'Pour <b>' + esc(h.name || h.displayTicker || h.ticker) + '</b> (' + esc(h.displayTicker || h.ticker) + '), ' + esc(why) + '. Souvent une erreur de <b>devise</b> (cours en HKD, USD, GBp… lu comme des euros) ou de <b>place de cotation</b> : la valeur du portefeuille et la plus-value en sont faussées. Ouvrez la fiche et vérifiez le symbole et la devise du cours.',
+    accept: { label: 'Ouvrir la fiche', run: () => openHoldingModal(h.id), ack: false } }));
+}
 function dcaNotices() {
   const r = Engine.dcaDue(state, todayISO()); if (!r) return [];
   return [{ id: 'dca:' + r.due, level: 'info', title: 'Plan d\'épargne : relevé à importer',

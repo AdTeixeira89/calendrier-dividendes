@@ -361,6 +361,24 @@ console.log(n + ' tests passed');
     const day2 = hh({ id: 'h', quantity: 1, avgCost: 20, price: 30, prevClose: 25, prevCloseAt: '2026-11-12' }), d2 = E.dailyChange({ holdings: [day2], transactions: tx }, (x) => x, null, '2026-11-13'), u2 = E.unrealized({ holdings: [day2] }, (x) => x, null);
     assert.deepStrictEqual([d2.amount, u2.gain], [5, 10], 'jour 2 : +5 sur la journée, +10 au total');
   });
+  t('plus-value journalière : seuls les VRAIS achats nets du jour sont comptés (pas d\'ouverture, d\'achat compensé par une vente, de prix sans rapport avec le cours) ; la raison est affichée', () => {
+    const base = { id: 'h', quantity: 60, avgCost: 300, price: 378, prevClose: 369.8, prevCloseAt: '2026-11-09' };
+    const T = (id, d, type, qty, price, extra) => Object.assign({ id, holdingId: 'h', date: d, type, qty, price, fees: 0, currency: 'EUR' }, extra || {});
+    const run = (txs) => E.dailyChange({ holdings: [hh(base)], transactions: txs }, (x) => x, null, '2026-11-10').rows[0];
+    const old = [T('a', '2025-01-10', 'buy', 60, 300)];
+    // référence : aucun achat récent → 60 × (378 − 369,8)
+    let r = run(old); assert.ok(Math.abs(r.delta - 60 * 8.2) < 1e-9 && !r.bought && !r.boughtSkip, 'sans achat récent : variation de cours seule');
+    // vrai achat net du jour : +10 titres à 370 (quantité détenue 70, cours 378)
+    const buy10 = [T('a', '2025-01-10', 'buy', 60, 300), T('b', '2026-11-10', 'buy', 10, 370)]; const h70 = hh(Object.assign({}, base, { quantity: 70 })); r = E.dailyChange({ holdings: [h70], transactions: buy10 }, (x) => x, null, '2026-11-10').rows[0];
+    assert.ok(Math.abs(r.bought - 80) < 1e-9 && r.boughtTx.length === 1 && r.boughtTx[0].price === 370 && Math.abs(r.delta - (60 * 8.2 + 80)) < 1e-9, 'vrai achat : 10 × (378 − 370) = 80, détail fourni');
+    // achat et vente après la clôture précédente (quantité détenue inchangée) : l\'achat n\'est PAS compté comme gain
+    r = run([T('a', '2025-01-10', 'buy', 60, 300), T('b', '2026-11-10', 'buy', 60, 321.2), T('c', '2026-11-10', 'sell', 60, 330)]); assert.ok(!r.bought && r.boughtSkip && /compensé par une vente/.test(r.boughtSkip.reason) && Math.abs(r.delta - 60 * 8.2) < 1e-9, 'achat compensé par une vente : non compté (' + JSON.stringify(r.boughtSkip) + ')');
+    // opération d\'ouverture (position saisie après la clôture précédente) : pas un achat du jour
+    r = run([T('b', '2026-11-10', 'buy', 60, 300, { opening: true })]); assert.ok(!r.bought && r.boughtSkip && /ouverture/.test(r.boughtSkip.reason), 'ouverture : non comptée');
+    // prix d\'achat sans rapport avec le cours (autre devise) : non compté
+    const h70b = hh(Object.assign({}, base, { quantity: 70 })); r = E.dailyChange({ holdings: [h70b], transactions: [T('a', '2025-01-10', 'buy', 60, 300), T('b', '2026-11-10', 'buy', 10, 64.46)] }, (x) => x, null, '2026-11-10').rows[0];
+    assert.ok(!r.bought && r.boughtSkip && /sans rapport/.test(r.boughtSkip.reason), 'prix 64,46 pour un cours de 378 : non compté, raison affichée');
+  });
   t('devise du dividende distincte de la cotation (ex. cotée en EUR, dividende en HKD) : prévisions et rendements convertis depuis la devise du dividende', () => {
     const h = hh({ id: 'c', currency: 'EUR', quantity: 10, avgCost: 50, price: 100, dividend: { lastAmount: 8, frequency: 'annual', anchorMonth: 7, dateKind: 'pay', currency: 'HKD' } });
     const conv = (v, c) => (c === 'HKD' ? v / 9 : v);          // 9 HKD = 1 EUR
