@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Briefcase, Camera, FileUp, Plus, Receipt, Settings2 } from 'lucide-react'
+import { Briefcase, Camera, Copy, FileUp, Plus, Receipt, Settings2, Trash2 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { BudgetSection } from '@/components/finance/BudgetSection'
 import { ExpenseFormSheet, type ExpenseFormInitial } from '@/components/finance/ExpenseFormSheet'
@@ -8,7 +8,7 @@ import { MonthNav } from '@/components/finance/MonthNav'
 import { ExpenseRow } from '@/components/finance/ExpenseRow'
 import { ScanReceiptSheet } from '@/components/finance/ScanReceiptSheet'
 import { SpendingPaceChart } from '@/components/finance/SpendingPaceChart'
-import { Button, Card, EmptyState, StatCard } from '@/components/ui'
+import { Button, Card, ConfirmButton, EmptyState, Notice, StatCard } from '@/components/ui'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { useCurrentUser } from '@/hooks/useAuth'
 import { useCategories } from '@/hooks/useCategories'
@@ -21,6 +21,8 @@ import { formatCents } from '@/utils/money'
 import { currentBudgetMonthKey, formatBudgetPeriod } from '@/utils/budgetMonth'
 import { previousMonthKey } from '@/utils/month'
 import { businessTotals, withoutBusiness } from '@/utils/business'
+import { extraDuplicates, findDuplicateGroups } from '@/utils/duplicates'
+import { deleteExpense } from '@/services/expenseService'
 import { COMMON_SPACE, inSpace, type Space } from '@/utils/spaces'
 import { spendingPace } from '@/utils/spendingPace'
 import { sumCents } from '@/utils/monthlyStats'
@@ -75,6 +77,23 @@ export function ExpensesPage() {
   // Frais d'entreprise : suivis à part, hors du total et du rythme des dépenses personnelles.
   const business = expenses ? businessTotals(expenses) : null
   const spending = expenses && withoutBusiness(expenses)
+  // Doublons probables du mois affiché (même jour, même montant, même commerçant) : à relire et à supprimer.
+  const duplicateGroups = useMemo(() => findDuplicateGroups(expenses ?? []), [expenses])
+  const duplicateCount = extraDuplicates(duplicateGroups).length
+  const [onlyDuplicates, setOnlyDuplicates] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const shown = onlyDuplicates && duplicateCount > 0 ? duplicateGroups.flat() : expenses
+  const extraIds = new Set(extraDuplicates(duplicateGroups).map((d) => d.id))
+
+  async function removeDuplicates(list: Expense[]) {
+    setDeleting(true)
+    try {
+      for (const expense of list) await deleteExpense(household.id, expense, user)
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   const total = spending ? sumCents(spending) : null
   const loading = categories === undefined || expenses === undefined
   const toPaceInput = (list: Expense[]) => list.map((e) => ({ amountCents: e.amountCents, date: e.date.toDate() }))
@@ -138,14 +157,56 @@ export function ExpensesPage() {
         </div>
       )}
 
-      <Card title="Transactions" padded={expenses !== undefined && expenses.length === 0}>
+      <Card
+        title="Transactions"
+        subtitle={expenses && expenses.length > 0 ? `${expenses.length} dépense${expenses.length > 1 ? 's' : ''} sur la période` : undefined}
+        padded={expenses !== undefined && expenses.length === 0}
+      >
+        {canWrite && duplicateCount > 0 && (
+          <div className="stack" style={{ marginBottom: 'var(--space-3)' }}>
+            <Notice tone="warning">
+              <span className="row" style={{ gap: 6 }}>
+                <Copy size={16} aria-hidden />
+                {duplicateCount} doublon{duplicateCount > 1 ? 's' : ''} possible{duplicateCount > 1 ? 's' : ''} (même jour, même montant, même commerçant).
+              </span>
+            </Notice>
+            <div className="row" style={{ flexWrap: 'wrap' }}>
+              <Button size="sm" variant="secondary" onClick={() => setOnlyDuplicates((v) => !v)}>
+                {onlyDuplicates ? 'Voir toutes les dépenses' : 'Voir seulement les doublons'}
+              </Button>
+              <ConfirmButton
+                label={`Supprimer les ${duplicateCount} doublon${duplicateCount > 1 ? 's' : ''}`}
+                icon={<Trash2 size={16} />}
+                question={`Garder une seule dépense de chaque groupe (la plus ancienne) et supprimer les ${duplicateCount} autre${duplicateCount > 1 ? 's' : ''} ?`}
+                confirmLabel="Oui, supprimer les doublons"
+                disabled={deleting}
+                onConfirm={() => void removeDuplicates(extraDuplicates(duplicateGroups))}
+              />
+            </div>
+          </div>
+        )}
         {loading ? null : expenses.length === 0 ? (
           <EmptyState icon={<Receipt size={28} />} title="Aucune dépense ce mois-ci" description="Ajoutez votre première dépense pour ce mois." />
         ) : (
           <ul className="stack" style={{ gap: 2 }}>
-            {expenses.map((expense) => (
+            {(shown ?? []).map((expense) => (
               <li key={expense.id}>
                 <ExpenseRow expense={expense} category={categories?.find((c) => c.id === expense.categoryId)} onClick={() => setEditing(expense)} />
+                {canWrite && extraIds.has(expense.id) && (
+                  <div className="row" style={{ justifyContent: 'space-between', gap: 'var(--space-2)', padding: '0 var(--space-2) var(--space-2)' }}>
+                    <span className="subtle" style={{ fontSize: 'var(--text-sm)' }}>
+                      Doublon possible
+                    </span>
+                    <ConfirmButton
+                      label="Supprimer ce doublon"
+                      icon={<Trash2 size={16} />}
+                      question="Supprimer cette dépense en double ?"
+                      confirmLabel="Oui, supprimer"
+                      disabled={deleting}
+                      onConfirm={() => void removeDuplicates([expense])}
+                    />
+                  </div>
+                )}
               </li>
             ))}
           </ul>

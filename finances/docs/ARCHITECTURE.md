@@ -330,3 +330,8 @@ Le suivi se fait par import mensuel de relevé : le menu « Dépenses récurrent
 - Catégories « Abonnements pro » et « Frais pro » créées au besoin (identifiants fixes `pro-abonnements`, `pro-autres`), proposées d'office aux lignes cochées sans autre catégorie.
 - Mémoire (`settings/categoryRules.business`) : un commerçant coché l'est d'office aux relevés suivants ; décocher l'oublie.
 - Les frais d'entreprise sont suivis à part (carte « Frais d'entreprise » sur la page Dépenses) et exclus des totaux, graphiques et du rythme des dépenses personnelles.
+
+## 6 terdecies. Filtre par mois et doublons
+
+- `MonthNav` : le libellé du mois est un sélecteur natif (36 mois en arrière jusqu'au mois prochain) en plus des flèches.
+- `utils/duplicates.ts` : doublons probables = même jour, même montant, même commerçant (normalisé) ; la plus ancienne saisie est gardée. La page Dépenses signale le nombre, propose de n'afficher que les doublons, de supprimer l'un d'eux, ou tous d'un coup (confirmation en deux temps).
