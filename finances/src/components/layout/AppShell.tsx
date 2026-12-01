@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { Outlet } from 'react-router-dom'
-import { useAutoIncomes } from '@/hooks/useAutoIncomes'
 import { BottomNav } from './BottomNav'
 import { QuickAddSheet } from './QuickAddSheet'
 import { SideNav } from './SideNav'
@@ -10,7 +9,6 @@ import styles from './AppShell.module.css'
 
 export function AppShell() {
   const [quickAddOpen, setQuickAddOpen] = useState(false)
-  useAutoIncomes()
   const openQuickAdd = () => setQuickAddOpen(true)
   return (
     <div className={styles.shell}>

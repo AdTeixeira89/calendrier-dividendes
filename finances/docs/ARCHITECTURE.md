@@ -186,9 +186,7 @@ donc sans cas particulier.
 - Modifier l'abonnement met à jour le mois en cours ; les mois passés restent tels quels.
 - Formulaire de dépense : « Même montant chaque mois » crée la charge fixe, qui prend le relais dès le mois suivant.
 - Les mensualités de prêts restent, elles, un total calculé (non matérialisé en dépenses).
-- **Revenus fixes** (salaire, pension…) : même mécanique avec la collection `recurringIncomes` (libellé, montant, type, personne, portée, jour du
-  versement, `startMonth`, `skippedMonths`) ; une ligne `incomes` par mois, identifiant `{revenu fixe}_{AAAA-MM}`. Une personne qui quitte le foyer
-  fait passer son revenu fixe au foyer. Carte « Revenus fixes » sur la page Revenus : modifier (augmentation dès le mois en cours) ou arrêter.
+- **Revenus fixes** : retirés (voir « 6 quindecies »).
 
 ## 6 quater. Import de relevé bancaire (CSV)
 
@@ -341,3 +339,8 @@ Le suivi se fait par import mensuel de relevé : le menu « Dépenses récurrent
 - Un virement reçu peut être le versement d'un membre au compte commun : `PreviewRow.contributorId`. Détection (`guessContributor`, `utils/categorize.ts`), dans l'ordre : ce que le foyer a déjà indiqué pour cet expéditeur (`settings/categoryRules.contributions`, clé `merchantKey`) ; le prénom du membre lu dans le libellé ; le montant égal au versement prévu d'une seule personne (jamais deviné si deux personnes versent la même somme).
 - Sur l'écran d'aperçu, chaque revenu propose « Revenu ordinaire / Versement de <prénom> » ; le choix est retenu pour les relevés suivants.
 - À l'import (`importStatement`), le revenu est créé avec `type: 'contribution'`, `memberId` = la personne, `label: "Versement de <prénom>"`, `frequency: 'one_off'` et `date` = la date du relevé. L'identifiant déterministe évite tout doublon en cas de réimport.
+
+## 6 quindecies. Retrait des revenus fixes automatiques
+
+- La carte « Revenus fixes », l'option « Même montant chaque mois » du formulaire de revenu et la création automatique à l'ouverture de l'app (`useAutoIncomes`) sont supprimées : le salaire arrive par le relevé importé, un revenu fixe le compterait deux fois.
+- Les revenus déjà créés sont conservés (la mention « Automatique » reste sur ceux qui l'étaient) ; la collection `recurringIncomes` n'est plus lue ni écrite. `utils/recurringIncomes.ts` reste, non câblé.
