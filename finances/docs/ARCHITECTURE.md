@@ -344,3 +344,7 @@ Le suivi se fait par import mensuel de relevé : le menu « Dépenses récurrent
 
 - La carte « Revenus fixes », l'option « Même montant chaque mois » du formulaire de revenu et la création automatique à l'ouverture de l'app (`useAutoIncomes`) sont supprimées : le salaire arrive par le relevé importé, un revenu fixe le compterait deux fois.
 - Les revenus déjà créés sont conservés (la mention « Automatique » reste sur ceux qui l'étaient) ; la collection `recurringIncomes` n'est plus lue ni écrite. `utils/recurringIncomes.ts` reste, non câblé.
+
+## 6 sexdecies. Filtre par catégorie (Dépenses)
+
+- Dans la carte « Transactions », un sélecteur « Filtrer par catégorie » (état local, non mémorisé) : une catégorie parent inclut ses sous-catégories. Le sous-titre indique alors le nombre de dépenses et leur total pour la catégorie. Il se combine avec le mois, l'espace et la vue « doublons ».

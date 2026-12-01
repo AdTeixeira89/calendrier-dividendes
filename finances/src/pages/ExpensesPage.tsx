@@ -8,10 +8,10 @@ import { MonthNav } from '@/components/finance/MonthNav'
 import { ExpenseRow } from '@/components/finance/ExpenseRow'
 import { ScanReceiptSheet } from '@/components/finance/ScanReceiptSheet'
 import { SpendingPaceChart } from '@/components/finance/SpendingPaceChart'
-import { Button, Card, ConfirmButton, EmptyState, Notice, StatCard } from '@/components/ui'
+import { Button, Card, ConfirmButton, EmptyState, Notice, Select, StatCard } from '@/components/ui'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { useCurrentUser } from '@/hooks/useAuth'
-import { useCategories } from '@/hooks/useCategories'
+import { groupByParent, useCategories } from '@/hooks/useCategories'
 import { useCommonBudget } from '@/hooks/useCommonBudget'
 import { useHousehold } from '@/hooks/useHousehold'
 import { useMonthNav } from '@/hooks/useMonthNav'
@@ -82,7 +82,17 @@ export function ExpensesPage() {
   const duplicateCount = extraDuplicates(duplicateGroups).length
   const [onlyDuplicates, setOnlyDuplicates] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const shown = onlyDuplicates && duplicateCount > 0 ? duplicateGroups.flat() : expenses
+  // Filtre par catégorie : une catégorie « parent » inclut ses sous-catégories.
+  const [categoryFilter, setCategoryFilter] = useState('')
+  const categoryGroups = useMemo(() => groupByParent(categories ?? []), [categories])
+  const filterIds = useMemo(() => {
+    if (!categoryFilter) return null
+    const group = categoryGroups.find((g) => g.id === categoryFilter)
+    return new Set([categoryFilter, ...(group?.children.map((c) => c.id) ?? [])])
+  }, [categoryFilter, categoryGroups])
+  const inFilter = (list: Expense[]) => (filterIds ? list.filter((e) => filterIds.has(e.categoryId)) : list)
+  const filterName = categories?.find((c) => c.id === categoryFilter)?.name
+  const shown = inFilter(onlyDuplicates && duplicateCount > 0 ? duplicateGroups.flat() : (expenses ?? []))
   const extraIds = new Set(extraDuplicates(duplicateGroups).map((d) => d.id))
 
   async function removeDuplicates(list: Expense[]) {
@@ -161,7 +171,13 @@ export function ExpensesPage() {
 
       <Card
         title="Transactions"
-        subtitle={expenses && expenses.length > 0 ? `${expenses.length} dépense${expenses.length > 1 ? 's' : ''} sur la période` : undefined}
+        subtitle={
+          expenses && expenses.length > 0
+            ? filterIds
+              ? `${shown.length} dépense${shown.length > 1 ? 's' : ''} · ${filterName ?? 'catégorie'} · ${formatCents(sumCents(shown))}`
+              : `${expenses.length} dépense${expenses.length > 1 ? 's' : ''} sur la période`
+            : undefined
+        }
         padded={expenses !== undefined && expenses.length === 0}
       >
         {canWrite && duplicateCount > 0 && (
@@ -187,11 +203,29 @@ export function ExpensesPage() {
             </div>
           </div>
         )}
+        {!loading && expenses.length > 0 && categoryGroups.length > 0 && (
+          <div style={{ marginBottom: 'var(--space-3)' }}>
+            <Select label="Filtrer par catégorie" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+              <option value="">Toutes les catégories</option>
+              {categoryGroups.map((group) => (
+                <optgroup key={group.id} label={group.name}>
+                  <option value={group.id}>{group.children.length > 0 ? `${group.name} (toutes)` : group.name}</option>
+                  {group.children.map((child) => (
+                    <option key={child.id} value={child.id}>
+                      {group.name} › {child.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </Select>
+          </div>
+        )}
         {loading ? null : expenses.length === 0 ? (
           <EmptyState icon={<Receipt size={28} />} title="Aucune dépense ce mois-ci" description="Ajoutez votre première dépense pour ce mois." />
         ) : (
           <ul className="stack" style={{ gap: 2 }}>
-            {(shown ?? []).map((expense) => (
+            {shown.length === 0 && <li className="subtle" style={{ padding: 'var(--space-3)' }}>Aucune dépense dans cette catégorie ce mois-ci.</li>}
+            {shown.map((expense) => (
               <li key={expense.id}>
                 <ExpenseRow expense={expense} category={categories?.find((c) => c.id === expense.categoryId)} onClick={() => setEditing(expense)} />
                 {canWrite && extraIds.has(expense.id) && (
