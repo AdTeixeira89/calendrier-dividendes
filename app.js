@@ -265,8 +265,11 @@ async function refreshArchive(entries, nowISO) {
   }
   return out;
 }
-const REFRESH_EVERY_H = 12;      // actualisation automatique : deux fois par jour au plus (à l'ouverture et au retour au premier plan)
-function staleMarket() { const t = state.meta.lastMarketUpdate; return !t || Date.now() - t > REFRESH_EVERY_H * 3600 * 1000; }
+/* Actualisation automatique : à l'ouverture, au retour au premier plan, puis toutes les 5 minutes tant que l'application reste ouverte, dès que les dernières données sont plus
+   anciennes que le délai choisi (Paramètres › Relais de données ; 60 min par défaut). Les cours « rapides » ne redemandent pas un actif actualisé il y a moins de 5 min (market.js). */
+const REFRESH_CHOICES = [15, 30, 60, 180, 720];       // minutes
+const refreshEveryMin = () => { const v = Number(state.settings.autoRefreshMin); return REFRESH_CHOICES.indexOf(v) >= 0 ? v : 60; };
+function staleMarket() { const t = state.meta.lastMarketUpdate; return !t || Date.now() - t > refreshEveryMin() * 60 * 1000; }
 let lastAutoTry = 0;
 /* Une fois par mois (par appareil) : recherche automatique des dividendes de toutes les positions (société qui commence à verser, nouveaux versements dus, baisses, interruptions). Résultat dans la cloche. */
 const DIV_ANALYSIS_EVERY_DAYS = 30;
@@ -801,7 +804,8 @@ function startApp() {
     ensureFx(); ensureFxHistory(); initPullRefresh();
     if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('sw.js').then(() => { snapshotForWorker(); checkNotifications(); }).catch(() => {});
     refreshPayLags(); setTimeout(autoRefreshIfStale, 2500); setTimeout(autoDivAnalysisIfDue, 15000);
-    setInterval(() => { if (document.visibilityState === 'visible' && Cloud.user() && navigator.onLine) pullIfChanged(); }, 30000);      // modifications d'un autre appareil reprises en moins de 30 s
+    setInterval(() => { if (document.visibilityState === 'visible' && Cloud.user() && navigator.onLine) pullIfChanged(); }, 30000);
+    setInterval(() => { if (document.visibilityState === 'visible') autoRefreshIfStale(); }, 5 * 60 * 1000);          // application restée ouverte : cours remis à jour selon le délai choisi      // modifications d'un autre appareil reprises en moins de 30 s
   }
   renderPage();
 }

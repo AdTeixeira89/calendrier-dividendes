@@ -1490,6 +1490,18 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     }
   });
 
+  await test('actualisation automatique : délai réglable (15 min à 12 h, 1 h par défaut) dans Paramètres ; les données sont jugées périmées selon ce délai', async () => {
+    RELAY.old = false;
+    const seed = SEED(1); seed.settings.relayUrl = 'https://relay.test'; seed.settings.autoRefresh = true;
+    const p = await device({ guest: true, seed }); await p.open(); await p.evaluate(() => go('settings')); await p.waitForSelector('#sAutoMin');
+    eq(await p.inputValue('#sAutoMin'), '60', '1 heure par défaut'); eq(await p.locator('#sAutoMin option').allInnerTexts(), ['15 minutes', '30 minutes', '1 heure', '3 heures', '12 heures'], 'choix proposés');
+    const stale = (min) => p.evaluate((m) => { state.meta.lastMarketUpdate = Date.now() - m * 60000; return staleMarket(); }, min);
+    eq([await stale(20), await stale(90)], [false, true], '1 h : 20 min = à jour, 90 min = périmé');
+    await p.selectOption('#sAutoMin', '15'); await p.waitForTimeout(200); eq((await storeOf(p)).settings.autoRefreshMin, 15, 'choix enregistré'); eq([await stale(10), await stale(20)], [false, true], '15 min : 10 min = à jour, 20 min = périmé');
+    await p.selectOption('#sAutoMin', '720'); eq([await stale(300), await stale(800)], [false, true], '12 h : 5 h = à jour, 13 h = périmé');
+    await p.evaluate(() => { state.settings.autoRefreshMin = 7; }); eq(await p.evaluate(() => refreshEveryMin()), 60, 'valeur inconnue : retour à 1 h'); eq(p.errors, [], 'aucune erreur JS');
+  });
+
   await test('dividendes dus : positions détenues ET clôturées, achats datés ; un brouillon n\'est pas un versement réel ; rien n\'est enregistré et rien n\'est ajouté au perçu', async () => {
     RELAY.old = false;
     const base = { type: 'stock', instrumentType: 'EQUITY', logo: null, source: 'degiro', derived: true, addedAt: '2026-01-01', account: 'main', dividend: { lastAmount: .26, frequency: 'quarterly', anchorMonth: 2, dateKind: 'ex' } };
