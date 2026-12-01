@@ -335,3 +335,9 @@ Le suivi se fait par import mensuel de relevé : le menu « Dépenses récurrent
 
 - `MonthNav` : le libellé du mois est un sélecteur natif (36 mois en arrière jusqu'au mois prochain) en plus des flèches.
 - `utils/duplicates.ts` : doublons probables = même jour, même montant, même commerçant (normalisé) ; la plus ancienne saisie est gardée. La page Dépenses signale le nombre, propose de n'afficher que les doublons, de supprimer l'un d'eux, ou tous d'un coup (confirmation en deux temps).
+
+## 6 quaterdecies. Versements au budget commun lus dans le relevé
+
+- Un virement reçu peut être le versement d'un membre au compte commun : `PreviewRow.contributorId`. Détection (`guessContributor`, `utils/categorize.ts`), dans l'ordre : ce que le foyer a déjà indiqué pour cet expéditeur (`settings/categoryRules.contributions`, clé `merchantKey`) ; le prénom du membre lu dans le libellé ; le montant égal au versement prévu d'une seule personne (jamais deviné si deux personnes versent la même somme).
+- Sur l'écran d'aperçu, chaque revenu propose « Revenu ordinaire / Versement de <prénom> » ; le choix est retenu pour les relevés suivants.
+- À l'import (`importStatement`), le revenu est créé avec `type: 'contribution'`, `memberId` = la personne, `label: "Versement de <prénom>"`, `frequency: 'one_off'` et `date` = la date du relevé. L'identifiant déterministe évite tout doublon en cas de réimport.

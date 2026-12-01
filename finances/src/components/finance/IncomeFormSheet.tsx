@@ -21,7 +21,7 @@ interface IncomeFormSheetProps {
   defaultDate: string
 }
 
-const TYPES: IncomeType[] = ['salary', 'bonus', 'overtime', 'benefits', 'rental', 'secondary', 'reimbursement', 'other']
+const TYPES: IncomeType[] = ['salary', 'bonus', 'overtime', 'benefits', 'rental', 'secondary', 'reimbursement', 'contribution', 'other']
 const FREQUENCIES: IncomeFrequency[] = ['monthly', 'yearly', 'one_off']
 
 export function IncomeFormSheet({ open, onClose, income, defaultDate }: IncomeFormSheetProps) {

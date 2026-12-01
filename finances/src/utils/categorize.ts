@@ -176,3 +176,44 @@ export function suggestCategory(label: string, history: HistoryIndex, categories
   }
   return { categoryId: null, source: 'none' }
 }
+
+/** Mémoire des versements au budget commun : expéditeur du virement (`merchantKey`) → membre du foyer. */
+export type ContributionRules = Record<string, string>
+
+export function rememberContributions(rows: { label: string; memberId: string | null }[], existing: ContributionRules = {}): ContributionRules {
+  const rules: ContributionRules = { ...existing }
+  for (const { label, memberId } of rows) {
+    const key = merchantKey(label)
+    if (!key) continue
+    delete rules[key]
+    if (memberId) rules[key] = memberId
+  }
+  const keys = Object.keys(rules)
+  for (const old of keys.slice(0, Math.max(0, keys.length - MAX_RULES))) delete rules[old]
+  return rules
+}
+
+/**
+ * Qui a fait ce virement reçu ? D'abord ce que le foyer a déjà indiqué pour cet expéditeur, puis le prénom
+ * lu dans le libellé, puis le montant s'il correspond au versement prévu d'une seule personne. null = à indiquer.
+ */
+export function guessContributor(
+  label: string,
+  amountCents: number,
+  members: { uid: string; displayName: string }[],
+  plannedCommon: Record<string, number>,
+  memory: ContributionRules = {},
+): string | null {
+  const remembered = memory[merchantKey(label)]
+  if (remembered && members.some((m) => m.uid === remembered)) return remembered
+
+  const words = new Set(fold(label).replace(/[^A-Z0-9 ]+/g, ' ').split(/\s+/))
+  const byName = members.filter((m) => {
+    const first = fold(m.displayName).replace(/[^A-Z0-9 ]+/g, ' ').trim().split(/\s+/)[0]
+    return first && first.length >= 3 && words.has(first)
+  })
+  if (byName.length === 1) return byName[0]!.uid
+
+  const byAmount = members.filter((m) => plannedCommon[m.uid] === amountCents && amountCents > 0)
+  return byAmount.length === 1 ? byAmount[0]!.uid : null
+}

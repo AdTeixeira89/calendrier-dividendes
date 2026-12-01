@@ -10,6 +10,7 @@ import { useCategoryRules } from '@/hooks/useCategoryRules'
 import { useExpensesRange } from '@/hooks/useExpensesRange'
 import { useHousehold } from '@/hooks/useHousehold'
 import { useIncomesRange } from '@/hooks/useIncomesRange'
+import { useBudgetSplit } from '@/hooks/useBudgetSplit'
 import { importStatement, type ImportResult } from '@/services/statementImportService'
 import { BUSINESS_LABELS, type BusinessKind } from '@/types/expense'
 import { INCOME_TYPE_LABELS } from '@/types/income'
@@ -41,7 +42,7 @@ export function ImportStatementPage() {
   const categories = useCategories(household.id, 'expense')
   const inputRef = useRef<HTMLInputElement>(null)
   const [parsed, setParsed] = useState<Parsed | null>(null)
-  const [overrides, setOverrides] = useState<Record<string, Partial<Pick<PreviewRow, 'include' | 'categoryId' | 'merchant' | 'date' | 'amountCents' | 'kind' | 'business'>>>>({})
+  const [overrides, setOverrides] = useState<Record<string, Partial<Pick<PreviewRow, 'include' | 'categoryId' | 'merchant' | 'date' | 'amountCents' | 'kind' | 'business' | 'contributorId'>>>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
   const [space, setSpace] = useState<Space>(COMMON_SPACE)
   const [error, setError] = useState<string | null>(null)
@@ -52,11 +53,17 @@ export function ImportStatementPage() {
   const current = currentMonthKey()
   const expenses = useExpensesRange(household.id, parsed && parsed.from < shiftMonth(current, -11) ? parsed.from : shiftMonth(current, -11), parsed && parsed.to > current ? parsed.to : current)
   const memory = useCategoryRules(household.id)
+  const split = useBudgetSplit(household.id)
   const incomes = useIncomesRange(household.id, parsed && parsed.from < shiftMonth(current, -11) ? parsed.from : shiftMonth(current, -11), parsed && parsed.to > current ? parsed.to : current)
 
   const preview = useMemo(
-    () => (parsed && categories && expenses && incomes && memory ? buildImportPreview(parsed.rows, { categories, expenses, incomes, rules: memory.rules, business: memory.business }) : null),
-    [parsed, categories, expenses, incomes, memory],
+    () => {
+      if (!(parsed && categories && expenses && incomes && memory && split)) return null
+      // Versement prévu de chaque membre au budget commun : aide à reconnaître les virements d'apport (ex. 1 500 €).
+      const plannedCommon = Object.fromEntries(Object.entries(split.plans).map(([uid, plan]) => [uid, plan.commonCents]))
+      return buildImportPreview(parsed.rows, { categories, expenses, incomes, rules: memory.rules, business: memory.business, contributions: memory.contributions, members, plannedCommon })
+    },
+    [parsed, categories, expenses, incomes, memory, split, members],
   )
   // Frais d'entreprise : seulement dans un espace personnel. Une ligne cochée (ou retenue d'un relevé précédent) sans catégorie
   // reconnue va d'office dans « Abonnements pro » ou « Frais pro ».
@@ -88,7 +95,7 @@ export function ImportStatementPage() {
     }
   }
 
-  function setRow(id: string, changes: Partial<Pick<PreviewRow, 'include' | 'categoryId' | 'merchant' | 'date' | 'amountCents' | 'kind'>>) {
+  function setRow(id: string, changes: Partial<Pick<PreviewRow, 'include' | 'categoryId' | 'merchant' | 'date' | 'amountCents' | 'kind' | 'contributorId'>>) {
     setOverrides((o) => ({ ...o, [id]: { ...o[id], ...changes } }))
   }
 
@@ -119,7 +126,7 @@ export function ImportStatementPage() {
     setImporting(true)
     setError(null)
     try {
-      setResult(await importStatement(household.id, selected, fallbackCategoryId, user, space, categories ?? []))
+      setResult(await importStatement(household.id, selected, fallbackCategoryId, user, space, categories ?? [], members))
     } catch (err) {
       setError(toUserMessage(err))
     } finally {
@@ -312,7 +319,17 @@ export function ImportStatementPage() {
                       </Button>
                     )}
                     {row.kind === 'income' ? (
-                      <span className={styles.chip}>Revenu · {INCOME_TYPE_LABELS[row.incomeType]}</span>
+                      <>
+                        <span className={styles.chip}>Revenu · {INCOME_TYPE_LABELS[row.contributorId ? 'contribution' : row.incomeType]}</span>
+                        <select className={styles.select} value={row.contributorId ?? ''} aria-label={`Versement au budget commun : ${row.merchant}`} onChange={(e) => setRow(row.id, { contributorId: e.target.value || null })}>
+                          <option value="">Revenu ordinaire</option>
+                          {members.map((m) => (
+                            <option key={m.uid} value={m.uid}>
+                              Versement de {m.displayName}
+                            </option>
+                          ))}
+                        </select>
+                      </>
                     ) : (
                       <select
                         className={[styles.select, row.categoryId === null && styles.toCheck].filter(Boolean).join(' ')}

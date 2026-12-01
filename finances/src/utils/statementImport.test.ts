@@ -2,7 +2,7 @@ import { Timestamp } from 'firebase/firestore'
 import { describe, expect, it } from 'vitest'
 import type { Category } from '@/types'
 import type { StatementRow } from './bankStatement'
-import { buildHistoryIndex, cleanMerchant, guessIncomeType, guessPaymentMethod, isInternalTransfer, merchantKey, rememberBusiness, rememberCategories, suggestCategory } from './categorize'
+import { buildHistoryIndex, cleanMerchant, guessContributor, guessIncomeType, guessPaymentMethod, isInternalTransfer, merchantKey, rememberBusiness, rememberCategories, rememberContributions, suggestCategory } from './categorize'
 import { buildImportPreview } from './statementImport'
 
 const stamp = Timestamp.now()
@@ -149,5 +149,38 @@ describe('frais d’entreprise retenus à l’import', () => {
   it('un revenu n’est jamais un frais d’entreprise', () => {
     const [income] = buildImportPreview([row(3, 'VIR SALAIRE', 250000)], { ...noHistory, business: { SALAIRE: 'other' } })
     expect(income!.business).toBeNull()
+  })
+})
+
+describe('versements au budget commun', () => {
+  const members = [
+    { uid: 'adao', displayName: 'Adao' },
+    { uid: 'angelique', displayName: 'Angélique' },
+  ]
+  const planned = { adao: 150000, angelique: 150000 }
+
+  it('reconnaît le prénom dans le libellé', () => {
+    expect(guessContributor('VIR M ADAO TEIXEIRA', 150000, members, {})).toBe('adao')
+    expect(guessContributor('VIR MME ANGELIQUE TEIXEIRA', 99000, members, {})).toBe('angelique')
+  })
+
+  it('ne devine pas au seul montant quand deux personnes versent la même somme', () => {
+    expect(guessContributor('VIR SEPA 0482', 150000, members, planned)).toBeNull()
+    expect(guessContributor('VIR SEPA 0482', 150000, members, { adao: 150000, angelique: 90000 })).toBe('adao')
+  })
+
+  it('applique en priorité ce qui a été indiqué à un import précédent', () => {
+    const memory = rememberContributions([{ label: 'VIR SEPA 0482', memberId: 'angelique' }])
+    expect(guessContributor('VIR SEPA 0482', 150000, members, planned, memory)).toBe('angelique')
+    expect(rememberContributions([{ label: 'VIR SEPA 0482', memberId: null }], memory)).toEqual({})
+  })
+
+  it('marque le revenu de l’aperçu avec la personne reconnue, à la date du relevé', () => {
+    const preview = buildImportPreview(
+      [row(2, 'VIR M ADAO TEIXEIRA', 150000), row(4, 'VIR MME ANGELIQUE TEIXEIRA', 150000), row(5, 'CARTE X1 CARREFOUR', -4200)],
+      { ...noHistory, members, plannedCommon: planned },
+    )
+    expect(preview.map((p) => p.contributorId)).toEqual(['adao', 'angelique', null])
+    expect(preview.map((p) => p.date.getDate())).toEqual([2, 4, 5])
   })
 })

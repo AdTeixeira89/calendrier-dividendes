@@ -1,7 +1,7 @@
 import type { Timestamp } from 'firebase/firestore'
 import type { BaseEntity, Cents, Scope } from './common'
 
-export type IncomeType = 'salary' | 'bonus' | 'overtime' | 'benefits' | 'rental' | 'secondary' | 'reimbursement' | 'other'
+export type IncomeType = 'salary' | 'bonus' | 'overtime' | 'benefits' | 'rental' | 'secondary' | 'reimbursement' | 'contribution' | 'other'
 export type IncomeFrequency = 'monthly' | 'yearly' | 'one_off'
 
 /** households/{householdId}/incomes/{id} */
@@ -26,6 +26,7 @@ export const INCOME_TYPE_LABELS: Record<IncomeType, string> = {
   rental: 'Revenus locatifs',
   secondary: 'Revenu secondaire',
   reimbursement: 'Remboursement',
+  contribution: 'Versement au budget commun',
   other: 'Autre',
 }
 

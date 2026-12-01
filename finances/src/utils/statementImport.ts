@@ -1,6 +1,6 @@
 import type { BusinessKind, Category, Expense, Income, IncomeType } from '@/types'
 import type { StatementRow } from './bankStatement'
-import { buildHistoryIndex, cleanMerchant, type BusinessRules, type CategoryRules, guessIncomeType, isInternalTransfer, merchantKey, suggestCategory, type Suggestion } from './categorize'
+import { buildHistoryIndex, cleanMerchant, guessContributor, type BusinessRules, type CategoryRules, type ContributionRules, guessIncomeType, isInternalTransfer, merchantKey, suggestCategory, type Suggestion } from './categorize'
 
 export type PreviewFlag = 'imported' | 'duplicate' | 'transfer' | null
 
@@ -20,6 +20,8 @@ export interface PreviewRow {
   incomeMonthly: boolean
   /** Frais d'entreprise (mémorisé pour ce commerçant, ou coché à la main) ; ne s'applique qu'à un espace personnel. */
   business: BusinessKind | null
+  /** Revenu reçu = versement de cette personne au budget commun (membre du foyer), sinon null. */
+  contributorId: string | null
   flag: PreviewFlag
   /** Coché par défaut, sauf déjà importée, doublon probable ou virement entre ses comptes. */
   include: boolean
@@ -57,7 +59,7 @@ function matcher(existing: { amountCents: number; date: Date }[]) {
 
 export function buildImportPreview(
   rows: StatementRow[],
-  context: { categories: Category[]; expenses: Pick<Expense, 'id' | 'amountCents' | 'date' | 'merchant' | 'categoryId' | 'categoryPending'>[]; incomes: Pick<Income, 'id' | 'amountCents' | 'date'>[]; rules?: CategoryRules; business?: BusinessRules },
+  context: { categories: Category[]; expenses: Pick<Expense, 'id' | 'amountCents' | 'date' | 'merchant' | 'categoryId' | 'categoryPending'>[]; incomes: Pick<Income, 'id' | 'amountCents' | 'date'>[]; rules?: CategoryRules; business?: BusinessRules; contributions?: ContributionRules; members?: { uid: string; displayName: string }[]; plannedCommon?: Record<string, number> },
 ): PreviewRow[] {
   const history = buildHistoryIndex(context.expenses)
   const knownIds = new Set([...context.expenses.map((e) => e.id), ...context.incomes.map((i) => i.id)])
@@ -91,6 +93,7 @@ export function buildImportPreview(
       suggestion: suggestion.source,
       incomeType: income.type,
       incomeMonthly: income.monthly,
+      contributorId: kind === 'income' ? guessContributor(row.label, amountCents, context.members ?? [], context.plannedCommon ?? {}, context.contributions) : null,
       business: kind === 'expense' ? (context.business?.[merchantKey(row.label)] ?? null) : null,
       flag,
       include: flag === null,

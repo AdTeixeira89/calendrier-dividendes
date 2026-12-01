@@ -25,7 +25,7 @@ export interface ImportResult {
  * relevé qui en chevauche un autre, ne crée jamais de doublon.
  */
 /** `space` : où ranger les dépenses importées (communes par défaut, ou l'espace personnel d'un membre). */
-export async function importStatement(householdId: string, rows: PreviewRow[], fallbackCategoryId: string, actor: Actor, space: Space = COMMON_SPACE, categories: Category[] = []): Promise<ImportResult> {
+export async function importStatement(householdId: string, rows: PreviewRow[], fallbackCategoryId: string, actor: Actor, space: Space = COMMON_SPACE, categories: Category[] = [], members: { uid: string; displayName: string }[] = []): Promise<ImportResult> {
   const target = spaceFields(space, actor.uid)
   // Frais d'entreprise : uniquement dans un espace personnel ; leurs catégories « pro » sont créées au besoin.
   const personal = target.scope === 'personal'
@@ -53,26 +53,33 @@ export async function importStatement(householdId: string, rows: PreviewRow[], f
     }))
   const incomes = rows
     .filter((r) => r.kind === 'income')
-    .map((r) => ({
-      id: r.id,
-      data: {
-        amountCents: r.amountCents,
-        date: Timestamp.fromDate(r.date),
-        type: r.incomeType,
-        label: r.merchant,
-        memberId: actor.uid,
-        scope: 'shared',
-        frequency: r.incomeMonthly ? 'monthly' : 'one_off',
-        note: r.label.slice(0, 280),
-      },
-    }))
+    .map((r) => {
+      // Virement d'un membre vers le compte commun : revenu de cette personne, daté du relevé (pas un revenu récurrent).
+      const contributor = members.find((m) => m.uid === r.contributorId)
+      return {
+        id: r.id,
+        data: {
+          amountCents: r.amountCents,
+          date: Timestamp.fromDate(r.date),
+          type: contributor ? 'contribution' : r.incomeType,
+          label: contributor ? `Versement de ${contributor.displayName}` : r.merchant,
+          memberId: contributor ? contributor.uid : actor.uid,
+          scope: 'shared',
+          frequency: !contributor && r.incomeMonthly ? 'monthly' : 'one_off',
+          note: r.label.slice(0, 280),
+        },
+      }
+    })
   const created = (await createItemsOnce(householdId, 'expenses', expenses, actor)) + (await createItemsOnce(householdId, 'incomes', incomes, actor))
   // Chaque catégorie choisie ou confirmée est retenue pour les relevés suivants (la dernière choix remplace la précédente).
   const remembered = await saveCategoryRules(
     householdId,
     rows.filter((r) => r.kind === 'expense').map((r) => ({ label: r.label, categoryId: r.categoryId, business: r.business })),
     actor,
-    { business: personal },
+    {
+      business: personal,
+      contributions: rows.filter((r) => r.kind === 'income').map((r) => ({ label: r.label, memberId: members.some((m) => m.uid === r.contributorId) ? r.contributorId : null })),
+    },
   ).catch(() => 0)
   return { created, alreadyThere: rows.length - created, remembered }
 }
