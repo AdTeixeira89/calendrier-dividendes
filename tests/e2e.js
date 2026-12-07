@@ -86,9 +86,11 @@ async function mockRelay(route) {
 /* ---------- harnais ---------- */
 let browser, results = { ok: 0, fail: 0 };
 const BASE = 'http://localhost:8766';
+const OPEN_CTX = [];          // contextes ouverts pendant le test en cours : fermés à la fin de chaque test (la mémoire ne s'accumule plus sur toute la suite)
 async function device(o) {
   o = o || {};
   const ctx = await browser.newContext({ viewport: o.viewport || { width: 1280, height: 900 }, hasTouch: !!o.mobile, isMobile: !!o.mobile, acceptDownloads: true });
+  OPEN_CTX.push(ctx);
   await ctx.exposeFunction('__fs', (op, ...a) => fsOps[op](...a));
   const page = await ctx.newPage(); page.errors = []; global.__lastPage = page;
   page.on('pageerror', (e) => page.errors.push(e.message));
@@ -118,7 +120,7 @@ async function device(o) {
 }
 async function test(name, fn) {
   if (FILTER && !name.toLowerCase().includes(FILTER.toLowerCase())) return;
-  try { await fn(); results.ok++; console.log('ok   ' + name); } catch (e) { results.fail++; console.log('FAIL ' + name + '\n     ' + String(e.message).split("\n").slice(0, 14).join('\n     ') + (global.__lastPage && global.__lastPage.errors.length ? '\n     erreurs JS : ' + global.__lastPage.errors.join(' | ') : '')); }
+  try { await fn(); results.ok++; console.log('ok   ' + name); } catch (e) { results.fail++; console.log('FAIL ' + name + '\n     ' + String(e.message).split("\n").slice(0, 14).join('\n     ') + (global.__lastPage && global.__lastPage.errors.length ? '\n     erreurs JS : ' + global.__lastPage.errors.join(' | ') : '')); } finally { for (const c of OPEN_CTX.splice(0)) await c.close().catch(() => {}); }
 }
 const eq = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error((m || 'eq') + ' : attendu ' + JSON.stringify(b) + ', obtenu ' + JSON.stringify(a)); };
 const ok = (c, m) => { if (!c) throw new Error(m || 'assertion'); };
@@ -1512,6 +1514,29 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     const s = await p.evaluate(() => priceSuspects().map((x) => [x.h.id, x.why])); eq(s.map((x) => x[0]).sort(), ['c', 'h'], 'CATL (6,2 × le prix de revient) et « Historique » (cours 380 pour un historique à 42) signalés ; la position normale non'); ok(/fois votre prix de revient/.test(s.find((x) => x[0] === 'c')[1]) && /dernier cours historique/.test(s.find((x) => x[0] === 'h')[1]), 'raisons : ' + JSON.stringify(s));
     const note = await bellOpen(p); ok(/Cours à vérifier : CATL/.test(note) && /devise/.test(note), 'notification dans la cloche : ' + note.slice(0, 300)); await bellClose(p);
     eq((await storeOf(p)).holdings.find((x) => x.id === 'c').price, 378, 'rien n\'est corrigé automatiquement'); eq(p.errors, [], 'aucune erreur JS');
+  });
+
+  await test('suivi du change : colonne « Change » du portefeuille, détail actif / change / total, ventes, dividendes étrangers, section « Devises » ; taux du courtier prioritaire, estimations signalées ; rien n\'est modifié', async () => {
+    RELAY.old = false;
+    const seed = SEED(0); seed.accounts = [{ id: 'dg', name: 'DEGIRO' }];
+    const base = { type: 'stock', instrumentType: 'EQUITY', costCurrency: 'EUR', logo: null, source: 'degiro', account: 'dg', dividend: { none: true }, addedAt: '2025-01-01' };
+    seed.holdings = [Object.assign({}, base, { id: 'aapl', ticker: 'AAPL', displayTicker: 'AAPL', name: 'Apple', currency: 'USD', quantity: 5, avgCost: 95.24, price: 120, isin: 'US0378331005' }), Object.assign({}, base, { id: 'ai', ticker: 'AI.PA', displayTicker: 'AI.PA', name: 'Air Liquide', currency: 'EUR', quantity: 3, avgCost: 150, price: 170, isin: 'FR0000120073' })];
+    seed.archive = [{ id: 'msft', ticker: 'MSFT', displayTicker: 'MSFT', name: 'Microsoft', currency: 'USD', costCurrency: 'EUR', account: 'dg', isin: 'US5949181045', closedAt: '2026-02-10' }];
+    const tx = (id, h, d, type, q, pr, fx, amt, fees) => ({ id, holdingId: h, date: d, type, qty: q, price: pr, fees: fees || 0, currency: 'USD', amountAcct: amt, acctCur: 'EUR', source: 'degiro', fxRate: fx });
+    seed.transactions = [tx('a1', 'aapl', '2025-01-10', 'buy', 10, 100, 1.05, 952.38), tx('a2', 'aapl', '2025-06-10', 'sell', 5, 110, 1.10, 500), tx('m1', 'msft', '2025-01-10', 'buy', 10, 100, 1.05, 953.38, 1), tx('m2', 'msft', '2026-02-10', 'sell', 10, 130, 1.08, 1203.5, 1)];
+    seed.payments = [{ id: 'd1', holdingId: 'aapl', ticker: 'AAPL', name: 'Apple', payDate: '2025-09-10', qty: 5, gross: 4, net: 4, currency: 'USD', source: 'degiro', verified: true, fxRate: 1.15 }];
+    const p = await device({ guest: true, seed, viewport: { width: 1280, height: 1400 } }); p.setDefaultTimeout(25000); await p.open();
+    const before = JSON.stringify(await storeOf(p).then((x) => [x.holdings, x.transactions, x.payments, x.archive]));
+    await p.evaluate(() => { view.account = 'all'; view.port.tab = 'positions'; go('portfolio'); renderPage(); }); await p.waitForSelector('[data-fx="aapl"]');
+    const cell = (await p.locator('[data-fx="aapl"]').innerText()).replace(/\s+/g, ' '); ok(/−\s?\d+/.test(cell) && /USD/.test(cell), 'colonne Change : impact négatif (USD plus faible face à l\'euro, 1,05 → 1,2) : ' + cell); ok(/neg/.test(await p.locator('[data-fx="aapl"]').getAttribute('class')), 'rouge');
+    eq(await p.locator('[data-fx="ai"]').count(), 0, 'position en euros : pas d\'impact de change');
+    await p.click('[data-fx="aapl"]'); await p.waitForSelector('.modal'); const det = (await p.locator('.modal').innerText()).replace(/\s+/g, ' ');
+    ok(/Performance de l.actif/i.test(det) && /Performance du change/i.test(det) && /taux de référence/i.test(det) && /1 € = 1,05/.test(det) && /1 € = 1,2/.test(det) && /Total/.test(det), 'détail actif / change / total : ' + det.slice(0, 420));
+    ok(/Ventes/.test(det) && /1,05\s*→\s*1,1/.test(det) && /Dividendes reçus en USD/i.test(det) && /1,15/.test(det), 'ventes et dividendes détaillés avec leurs taux : ' + det.slice(0, 900)); await p.click('.modal [data-close]');
+    await p.evaluate(() => { go('allocation'); }); await p.waitForSelector('#fxCard'); const card = (await p.locator('#fxCard').innerText()).replace(/\s+/g, ' '); ok(/Devises/.test(card) && /USD/.test(card) && !/\bEUR\b/.test(card.replace(/devise|EUR\b.*?€/g, '')) && /Impact cumulé/i.test(card), 'section Devises : USD seule : ' + card.slice(0, 300)); ok(/Qualité des taux/.test(card) && /au taux du courtier/.test(card), 'cohérence des données : couverture des taux affichée : ' + card.slice(-260));
+    await p.click('#fxCard [data-fxcur="USD"]'); await p.waitForSelector('.modal'); ok(/Positions détenues/.test(await p.locator('.modal').innerText()) && /Ventes réalisées/.test(await p.locator('.modal').innerText()) && /Dividendes reçus/.test(await p.locator('.modal').innerText()), 'détail par devise'); await p.click('.modal [data-close]');
+    await p.evaluate(() => { view.divTab = 'history'; view.account = 'all'; go('dividends'); }); await p.waitForTimeout(500); const hist = (await p.locator('#page').innerText()).replace(/\s+/g, ' '); ok(/Change/.test(hist) && /[−+]\d/.test(hist), 'colonne Change dans l\'historique des dividendes');
+    const after = JSON.stringify(await storeOf(p).then((x) => [x.holdings, x.transactions, x.payments, x.archive])); eq(after, before, 'aucune donnée modifiée (PRU, transactions, dividendes inchangés)'); eq(p.errors, [], 'aucune erreur JS');
   });
 
   await test('dividendes dus : positions détenues ET clôturées, achats datés ; un brouillon n\'est pas un versement réel ; rien n\'est enregistré et rien n\'est ajouté au perçu', async () => {

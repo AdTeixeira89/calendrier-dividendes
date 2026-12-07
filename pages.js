@@ -193,6 +193,7 @@ function portfolioColumns(nextMap, wMap, names) {
     { key: 'value', label: 'Valeur', essential: true, align: 'r', sort: (h) => { const v = Engine.value(h); return v === null ? null : convert(v, h.currency); }, html: (h) => cur(h, Engine.value(h)) },
     { key: 'weight', label: 'Poids', align: 'r', sort: (h) => (wMap[h.id] === undefined ? null : wMap[h.id]), html: (h) => wMap[h.id] > 0 ? fmtPct(wMap[h.id], 1) : '—' },
     { key: 'gain', label: '+/- value', align: 'r', sort: (h) => gainOf(h), html: (h) => { const g = gainOf(h); return g === null ? '—' : '<span class="' + (g >= 0 ? 'pos' : 'neg') + '">' + (g >= 0 ? '+' : '') + fmtMoney(g, baseCur()) + '</span>'; } },
+    { key: 'fx', label: 'Change', essential: true, align: 'r', sort: (h) => { const pf = (h.currency || 'EUR') === 'EUR' ? null : Fxp.positionFx(state, h, fxCtx()); return pf && pf.ok ? pf.fxGain : null; }, html: (h) => fxCell(h) },
     { key: 'gainpct', label: '+/- value (%)', essential: true, align: 'r', sort: (h) => gainPct(h), html: (h) => { const g = gainPct(h); return g === null ? '—' : '<span class="' + (g >= 0 ? 'pos' : 'neg') + '">' + fmtPct(g, 1, true) + '</span>'; } },
     { key: 'yprice', label: 'Rendement / cours', align: 'r', sort: (h) => { const v = Engine.value(h); return v && Engine.isPayer(h) ? Engine.annualInPos(h, convert) * h.quantity / v : null; }, html: (h) => { const v = Engine.value(h); return v && Engine.isPayer(h) ? fmtPct(Engine.annualInPos(h, convert) * h.quantity / v, 2) : '—'; } },
     { key: 'currency', label: 'Devise', sort: (h) => h.currency, html: (h) => esc(h.currency) },
@@ -248,6 +249,7 @@ function portfolioSummaryHtml(perf) {
     kpiCard('Investi (PRU)', inv.count ? money(inv.cost, 0) : '—', inv.count + ' actif(s) avec PRU') +
     kpiCard('Plus / moins-value', perf.count ? (perf.gain >= 0 ? '+' : '') + money(perf.gain, 0) : '—', perf.count ? fmtPct(perf.pct, 1, true) + ' sur ' + perf.count + ' actif(s) (PRU + cours)' : 'Nécessite le PRU et le cours', perf.count ? cls(perf.gain) === 'pos' ? 'income' : 'neg' : '') +
     (cashK.amount > 0 ? kpiCard('Liquidités', money(cashK.amount, 0), cashScopeLabel(cashK) + ' · ' + cashCountedLabel(cashK)) : '') +
+    fxKpiHtml(ids) +
     (rompuK.count ? kpiCard('Indemnisation des rompus', '+' + money(rompuK.gross, 2), 'Revenu sur opérations sur titres · catégorie séparée des dividendes') : '') +
     kpiCard('Rendement total', tr === null ? '—' : fmtPct(tr, 1, true), tr === null ? 'Plus-value + dividendes perçus' : 'Plus-value + ' + money(div, 0) + ' de dividendes perçus (vérifiés)', tr !== null ? (tr >= 0 ? 'income' : 'neg') : '') + '</div>';
 }
@@ -445,6 +447,7 @@ function paymentColumns() {
     { key: 'tax', label: 'Retenue', align: 'r', sort: (p) => p.tax, html: (p) => c(p, p.tax) },
     { key: 'fees', label: 'Frais', align: 'r', sort: (p) => p.fees, html: (p) => c(p, p.fees) },
     { key: 'net', label: 'Net', essential: true, align: 'r', sort: (p) => p.net, html: (p) => p.net == null ? '<span class="muted" title="Net inconnu">—</span>' : '<b class="pos">' + c(p, p.net) + '</b>' },
+    { key: 'fxdiv', label: 'Change', essential: true, align: 'r', sort: (p) => { const d = (p.currency || 'EUR') === 'EUR' || p.kind === 'rompu' ? null : Fxp.dividendFx(state, p, fxCtx()); return d && d.ok ? d.impact : null; }, html: (p) => fxDivCell(p) },
     { key: 'ex', label: 'Détachement', sort: (p) => p.exDate || '', html: (p) => esc(fmtDate(p.exDate)) },
     { key: 'currency', label: 'Devise', sort: (p) => p.currency, html: (p) => esc(p.currency) },
     { key: 'broker', label: 'Courtier / compte', essential: true, sort: (p) => accountName((holdingById(p.holdingId) || (state.archive || []).find((x) => x.id === p.holdingId) || {}).account), html: (p) => esc(accountName((holdingById(p.holdingId) || (state.archive || []).find((x) => x.id === p.holdingId) || {}).account)) + (p.calculated ? ' <span class="badge info" title="Calculé d\'après vos achats et le dividende de marché, pas issu d\'un relevé">calculé</span>' : '') },

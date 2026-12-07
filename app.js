@@ -127,6 +127,7 @@ async function ensureFx() {
    (Frankfurter, données BCE) mise en cache pour la journée ; sans réseau on retombe sur le taux actuel. */
 let fxHist = null;
 async function ensureFxHistory() {
+  ensureFxDaily();
   try {
     const arch = state.archive || [];
     const curs = Array.from(new Set(state.holdings.flatMap((h) => [h.currency, Engine.costCur(h)]).concat(arch.map((x) => x.currency), state.transactions.map((t) => t.acctCur), [baseCur()]))).filter((c) => c && c !== 'EUR').sort();
@@ -144,6 +145,39 @@ async function ensureFxHistory() {
     localStorage.setItem('fxHist_v1', JSON.stringify({ day: todayISO(), from, curs, rates: out }));
     renderPageSoft();
   } catch (e) { /* silencieux : taux actuel utilisé à la place */ }
+}
+/* Taux JOURNALIERS (BCE) des devises présentes dans le portefeuille, les opérations et les versements : une requête pour toute la période, conservée dans l'appareil.
+   Ils servent UNIQUEMENT à estimer le taux d'une opération quand le courtier ne l'a pas fourni (jamais pour recalculer un PRU, une transaction ou un dividende). */
+let fxDay = null, fxDayKeys = {};
+function fxDayNeeds() {
+  const curs = new Set(), add = (c) => { if (c && c !== 'EUR') curs.add(c); }; let from = '9999-99-99';
+  (state.holdings || []).concat(state.archive || []).forEach((h) => { add(h.currency); });
+  (state.transactions || []).forEach((t) => { if (t.currency && t.currency !== 'EUR') { add(t.currency); if (t.date && t.date < from) from = t.date; } });
+  (state.payments || []).forEach((p) => { if (p.currency && p.currency !== 'EUR') { add(p.currency); const d = p.payDate || p.exDate; if (d && d < from) from = d; } });
+  if (from === '9999-99-99') { const d = new Date(); d.setFullYear(d.getFullYear() - 1); from = d.toISOString().slice(0, 10); }
+  const d0 = new Date(from + 'T12:00:00Z'); d0.setUTCDate(d0.getUTCDate() - 10);            // marge : dernier jour ouvré avant la première opération
+  return { curs: Array.from(curs).sort(), from: d0.toISOString().slice(0, 10) };
+}
+async function ensureFxDaily() {
+  try {
+    if (baseCur() !== 'EUR') { fxDay = {}; return; }
+    const need = fxDayNeeds(); if (!need.curs.length) { fxDay = {}; return; }
+    const raw = localStorage.getItem('fxDaily_v1'), c = raw ? JSON.parse(raw) : null;
+    if (c && c.rates) { fxDay = c.rates; fxDayKeys = {}; if (c.day === todayISO() && need.curs.every((x) => c.curs.indexOf(x) >= 0) && c.from <= need.from) return; }
+    const r = await fetch('https://api.frankfurter.dev/v1/' + need.from + '..' + todayISO() + '?base=EUR&symbols=' + need.curs.join(','));
+    if (!r.ok) return;
+    const d = await r.json(), out = {};
+    Object.keys(d.rates || {}).sort().forEach((day) => { Object.keys(d.rates[day]).forEach((cu) => { (out[cu] = out[cu] || {})[day] = d.rates[day][cu]; }); });
+    if (!Object.keys(out).length) return;
+    fxDay = out; fxDayKeys = {}; localStorage.setItem('fxDaily_v1', JSON.stringify({ day: todayISO(), from: need.from, curs: need.curs, rates: out })); renderPageSoft();
+  } catch (e) { /* hors-ligne : les taux déjà conservés servent, sinon « estimation indisponible » */ }
+}
+/* Taux (unités de devise pour 1 €) du dernier jour de cotation BCE ≤ date ; null si aucun taux n'est connu à moins de 10 jours (rien n'est extrapolé). */
+function rateOnDay(cur, dateISO) {
+  if (!cur || cur === 'EUR') return 1; const m = fxDay && fxDay[cur]; if (!m || !dateISO) return null;
+  const ks = fxDayKeys[cur] || (fxDayKeys[cur] = Object.keys(m).sort());
+  let lo = 0, hi = ks.length - 1, best = -1; while (lo <= hi) { const mid = (lo + hi) >> 1; if (ks[mid] <= dateISO) { best = mid; lo = mid + 1; } else hi = mid - 1; }
+  if (best < 0) return null; const gap = (Date.parse(dateISO) - Date.parse(ks[best])) / 86400000; return gap <= 10 ? m[ks[best]] : null;
 }
 function rateAt(cur, ym) {
   if (!cur || cur === 'EUR') return 1;
@@ -847,7 +881,7 @@ boot();
 /* Contrôle d'intégrité au démarrage : si une partie de l'application manque (fichiers de versions mélangées après une mise à jour interrompue, mauvais réseau),
    le cache est vidé et la page rechargée UNE fois ; si le problème persiste, un message l'explique au lieu d'une page cassée. */
 (function integrityCheck() {
-  const need = ['holdingByNameAny', 'openActionList', 'runDividendAnalysis', 'openDelistModal', 'openLiquidationModal', 'notifyDuplicates', 'openManualFx', 'Pdf', 'Sync', 'Dividends', 'Attrib', 'Ledger', 'Engine', 'Market', 'Notify', 'positionNotices', 'continuityNotices'];
+  const need = ['holdingByNameAny', 'openActionList', 'runDividendAnalysis', 'openDelistModal', 'openLiquidationModal', 'notifyDuplicates', 'openManualFx', 'Pdf', 'Sync', 'Dividends', 'Attrib', 'Fxp', 'Ledger', 'Engine', 'Market', 'Notify', 'positionNotices', 'continuityNotices'];
   const missing = need.filter((n) => { try { return new Function('return typeof ' + n)() === 'undefined'; } catch (e) { return true; } });
   if (!missing.length) { try { sessionStorage.removeItem('sp_heal'); } catch (e) { /* ignoré */ } return; }
   let tried = false; try { tried = sessionStorage.getItem('sp_heal') === '1'; sessionStorage.setItem('sp_heal', '1'); } catch (e) { /* ignoré */ }

@@ -575,3 +575,9 @@ html{overscroll-behavior-y:contain}
 .hero-more>summary::before{content:'▸ ';}
 .hero-more[open]>summary::before{content:'▾ ';}
 @media (max-width:640px){ .hero-lean .hero-ind{gap:6px 8px} .hero-lean .ind b{font-size:15px} }
+
+/* Suivi du change : bouton compact (impact de la devise), vert / rouge / gris */
+.fxc{display:inline-flex;flex-direction:column;align-items:flex-end;gap:0;background:none;border:0;padding:2px 4px;border-radius:8px;cursor:pointer;font:inherit;line-height:1.15}
+.fxc:hover,.fxc:focus-visible{background:color-mix(in srgb,var(--border) 60%,transparent)}
+.fxc b{font-size:13px;font-variant-numeric:tabular-nums}.fxc small{font-size:10.5px;color:var(--muted);white-space:nowrap}
+.fxc.pos b{color:var(--income)}.fxc.neg b{color:var(--danger)}.fxc.muted b,.fxc.muted small{color:var(--muted)}
