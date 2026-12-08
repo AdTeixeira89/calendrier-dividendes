@@ -1284,7 +1284,7 @@ function priceSuspects() {
 }
 function priceSuspectNotices() {
   return priceSuspects().map(({ h, why }) => ({ id: 'pxsus:' + h.id + ':' + Math.round(h.price), level: 'warn', title: 'Cours à vérifier : ' + (h.name || h.displayTicker || h.ticker),
-    body: 'Pour <b>' + esc(h.name || h.displayTicker || h.ticker) + '</b> (' + esc(h.displayTicker || h.ticker) + '), ' + esc(why) + '. Souvent une erreur de <b>devise</b> (cours en HKD, USD, GBp… lu comme des euros) ou de <b>place de cotation</b> : la valeur du portefeuille et la plus-value en sont faussées. Ouvrez la fiche et vérifiez le symbole et la devise du cours.',
+    body: 'Pour <b>' + esc(h.name || h.displayTicker || h.ticker) + '</b> (' + esc(h.displayTicker || h.ticker) + '), ' + esc(why) + '. Souvent une erreur de <b>devise</b> (cours en HKD, USD, GBp… lu comme des euros) ou de <b>place de cotation</b> : la valeur du portefeuille et la plus-value en sont faussées. Ouvrez la fiche et vérifiez le symbole et la devise du cours.<br><span class="muted">Symbole <b>' + esc(h.ticker || '—') + '</b> · devise du cours <b>' + esc(h.currency || 'EUR') + '</b> · prix de revient en <b>' + esc(h.costCurrency || h.currency || 'EUR') + '</b>' + (h.priceAt ? ' · cours du ' + esc(fmtDate(String(h.priceAt).slice(0, 10))) : '') + '</span>',
     accept: { label: 'Ouvrir la fiche', run: () => openHoldingModal(h.id), ack: false } }));
 }
 function dcaNotices() {

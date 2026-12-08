@@ -315,6 +315,16 @@ function autoDivAnalysisIfDue() {
   runDividendAnalysis({ auto: true, ids: null }).then(() => { state.meta.lastDivAnalysisAt = Date.now(); saveState(); }).catch((e) => console.error(e));
 }
 let lastDivAutoTry = 0;
+/* Cours INCOHÉRENT (priceSuspects : très éloigné du dernier cours historique ou du prix de revient, souvent une devise ou une place de cotation mal lue) : actualisé aussitôt,
+   sans attendre le délai de l'actualisation automatique (un cours faux ne doit pas rester affiché jusqu'à la prochaine actualisation). Une fois par actif toutes les 30 min au plus ;
+   si le cours reste incohérent après actualisation, l'alerte « Cours à vérifier » demeure. */
+const suspectTried = {};
+function autoRefreshSuspects() {
+  if ((navigator.webdriver && !window.__suspectAutoTest) || !state.settings.autoRefresh || !state.settings.relayUrl || !navigator.onLine || refreshing || typeof priceSuspects !== 'function') return;
+  const now = Date.now(), list = priceSuspects().map((x) => x.h).filter((h) => !suspectTried[h.id] || now - suspectTried[h.id] > 30 * 60000);
+  if (!list.length) return; list.forEach((h) => { suspectTried[h.id] = now; });
+  refreshMarket(list, { silent: true });
+}
 function autoRefreshIfStale() {
   if (!state.settings.autoRefresh || !state.settings.relayUrl || !state.holdings.length || refreshing || !navigator.onLine || !staleMarket() || Date.now() - lastAutoTry < 10 * 60 * 1000) return;
   lastAutoTry = Date.now(); refreshMarket(null, { silent: true, quick: true });
@@ -834,12 +844,12 @@ function startApp() {
     window.addEventListener('hashchange', () => { const tab = view.divTab, p = pageFromHash(); if (p !== view.page || (p === 'dividends' && tab !== view.divTab)) { view.page = p; renderPage(); } });
     window.addEventListener('online', () => { if (Cloud.user()) { pullIfChanged(); if (state.meta.dirty) scheduleSync(); } });
     window.addEventListener('offline', () => { if (Cloud.user()) setSync('offline', 'Hors-ligne'); });
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { pullIfChanged(); checkNotifications(); setTimeout(autoRefreshIfStale, 1500); setTimeout(autoDivAnalysisIfDue, 20000); } });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { pullIfChanged(); checkNotifications(); setTimeout(autoRefreshIfStale, 1500); setTimeout(autoRefreshSuspects, 4000); setTimeout(autoDivAnalysisIfDue, 20000); } });
     ensureFx(); ensureFxHistory(); initPullRefresh();
     if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('sw.js').then(() => { snapshotForWorker(); checkNotifications(); }).catch(() => {});
-    refreshPayLags(); setTimeout(autoRefreshIfStale, 2500); setTimeout(autoDivAnalysisIfDue, 15000);
+    refreshPayLags(); setTimeout(autoRefreshIfStale, 2500); setTimeout(autoRefreshSuspects, 4500); setTimeout(autoDivAnalysisIfDue, 15000);
     setInterval(() => { if (document.visibilityState === 'visible' && Cloud.user() && navigator.onLine) pullIfChanged(); }, 30000);
-    setInterval(() => { if (document.visibilityState === 'visible') autoRefreshIfStale(); }, 5 * 60 * 1000);          // application restée ouverte : cours remis à jour selon le délai choisi      // modifications d'un autre appareil reprises en moins de 30 s
+    setInterval(() => { if (document.visibilityState === 'visible') { autoRefreshIfStale(); autoRefreshSuspects(); } }, 5 * 60 * 1000);          // application restée ouverte : cours remis à jour selon le délai choisi      // modifications d'un autre appareil reprises en moins de 30 s
   }
   renderPage();
 }

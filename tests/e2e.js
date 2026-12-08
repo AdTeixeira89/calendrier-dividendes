@@ -1539,6 +1539,16 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     const after = JSON.stringify(await storeOf(p).then((x) => [x.holdings, x.transactions, x.payments, x.archive])); eq(after, before, 'aucune donnée modifiée (PRU, transactions, dividendes inchangés)'); eq(p.errors, [], 'aucune erreur JS');
   });
 
+  await test('cours incohérent au démarrage : actualisé aussitôt (sans attendre le délai), le cours juste remplace le faux ; sans actualisation possible, l\'alerte reste', async () => {
+    RELAY.old = false; YAHOO['C7A0.F'] = { name: 'Contemporary Amperex Technology', cur: 'EUR', type: 'EQUITY', price: 38.6, divs: [] };
+    const base = { type: 'stock', instrumentType: 'EQUITY', currency: 'EUR', costCurrency: 'EUR', logo: null, source: 'degiro', account: 'main', dividend: { none: true }, addedAt: '2025-01-01' };
+    const seed = SEED(0); seed.settings.autoRefresh = true; seed.meta = { lastMarketUpdate: Date.now() - 60000 };          // actualisé il y a 1 minute : le délai normal ne déclenche rien
+    seed.holdings = [Object.assign({}, base, { id: 'c', ticker: 'C7A0.F', displayTicker: 'C7A0.F', name: 'CATL', quantity: 70, avgCost: 60.64, price: 378, priceAt: new Date().toISOString(), prevClose: 369.8, prevCloseAt: '2026-11-09' })];
+    const p = await device({ guest: true, seed }); await p.addInitScript(() => { window.__suspectAutoTest = true; }); await p.open(8000);
+    await p.waitForFunction(() => { const h = state.holdings[0]; return h && h.price < 100; }, null, { timeout: 15000 }).catch(async () => { throw new Error('cours non corrigé : ' + JSON.stringify(await p.evaluate(() => [state.holdings[0].price, state.holdings[0].currency, state.holdings[0].marketError]))); });
+    const h = (await storeOf(p)).holdings[0]; eq([h.price, h.currency], [38.6, 'EUR'], 'le cours juste (38,6 €) a remplacé le cours faux (378)'); eq(await p.evaluate(() => priceSuspects().length), 0, 'plus d\'alerte'); eq(p.errors, [], 'aucune erreur JS');
+  });
+
   await test('dividendes dus : positions détenues ET clôturées, achats datés ; un brouillon n\'est pas un versement réel ; rien n\'est enregistré et rien n\'est ajouté au perçu', async () => {
     RELAY.old = false;
     const base = { type: 'stock', instrumentType: 'EQUITY', logo: null, source: 'degiro', derived: true, addedAt: '2026-01-01', account: 'main', dividend: { lastAmount: .26, frequency: 'quarterly', anchorMonth: 2, dateKind: 'ex' } };
