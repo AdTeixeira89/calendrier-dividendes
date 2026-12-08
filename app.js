@@ -321,7 +321,7 @@ let lastDivAutoTry = 0;
 const suspectTried = {};
 function autoRefreshSuspects() {
   if ((navigator.webdriver && !window.__suspectAutoTest) || !state.settings.autoRefresh || !state.settings.relayUrl || !navigator.onLine || refreshing || typeof priceSuspects !== 'function') return;
-  const now = Date.now(), list = priceSuspects().map((x) => x.h).filter((h) => !suspectTried[h.id] || now - suspectTried[h.id] > 30 * 60000);
+  const now = Date.now(), list = priceSuspects().map((x) => x.h).filter((h) => !h.marketOff && h.listing !== 'delisted').filter((h) => !suspectTried[h.id] || now - suspectTried[h.id] > 30 * 60000);
   if (!list.length) return; list.forEach((h) => { suspectTried[h.id] = now; });
   refreshMarket(list, { silent: true });
 }

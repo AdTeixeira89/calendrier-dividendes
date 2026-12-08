@@ -1273,18 +1273,18 @@ function attribAutoRun() {
 function priceSuspects() {
   const out = [];
   (state.holdings || []).forEach((h) => {
-    if (h.marketOff || h.listing === 'delisted' || !(Number(h.price) > 0) || !(Number(h.quantity) > 0)) return;
+    if (!(Number(h.price) > 0) || !(Number(h.quantity) > 0)) return;          // y compris un cours saisi à la main (« Ne plus actualiser ») ou une société déclarée plus cotée : un prix figé et faux doit être vu
     const cur = h.currency || 'EUR', costCur = h.costCurrency || cur, hs = h.hist; let why = null;
     const dc = hs && hs.d && hs.d.c && hs.d.c.length ? hs.d.c[hs.d.c.length - 1] : null, mc = hs && hs.c && hs.c.length > 1 ? hs.c[hs.c.length - 2] : null, ref = dc > 0 ? dc : (mc > 0 ? mc : null);
     if (ref && (h.price / ref > 3 || h.price / ref < 1 / 3)) why = 'le cours enregistré (' + fmtMoney(h.price, cur) + ') est ' + (h.price > ref ? 'bien plus élevé' : 'bien plus bas') + ' que le dernier cours historique du même actif (' + fmtMoney(ref, cur) + ')';
     else if (Number(h.avgCost) > 0 && costCur === cur && (h.price / Number(h.avgCost) > 5 || h.price / Number(h.avgCost) < 0.15)) why = 'le cours enregistré (' + fmtMoney(h.price, cur) + ') est ' + fmtNum(h.price / Number(h.avgCost), 1) + ' fois votre prix de revient (' + fmtMoney(h.avgCost, costCur) + ')';
-    if (why) out.push({ h, why });
+    if (why) out.push({ h, why, manual: !!h.marketOff, delisted: h.listing === 'delisted' });
   });
   return out;
 }
 function priceSuspectNotices() {
-  return priceSuspects().map(({ h, why }) => ({ id: 'pxsus:' + h.id + ':' + Math.round(h.price), level: 'warn', title: 'Cours à vérifier : ' + (h.name || h.displayTicker || h.ticker),
-    body: 'Pour <b>' + esc(h.name || h.displayTicker || h.ticker) + '</b> (' + esc(h.displayTicker || h.ticker) + '), ' + esc(why) + '. Souvent une erreur de <b>devise</b> (cours en HKD, USD, GBp… lu comme des euros) ou de <b>place de cotation</b> : la valeur du portefeuille et la plus-value en sont faussées. Ouvrez la fiche et vérifiez le symbole et la devise du cours.<br><span class="muted">Symbole <b>' + esc(h.ticker || '—') + '</b> · devise du cours <b>' + esc(h.currency || 'EUR') + '</b> · prix de revient en <b>' + esc(h.costCurrency || h.currency || 'EUR') + '</b>' + (h.priceAt ? ' · cours du ' + esc(fmtDate(String(h.priceAt).slice(0, 10))) : '') + '</span>',
+  return priceSuspects().map(({ h, why, manual, delisted }) => ({ id: 'pxsus:' + h.id + ':' + Math.round(h.price), level: 'warn', title: 'Cours à vérifier : ' + (h.name || h.displayTicker || h.ticker),
+    body: 'Pour <b>' + esc(h.name || h.displayTicker || h.ticker) + '</b> (' + esc(h.displayTicker || h.ticker) + '), ' + esc(why) + '.' + (manual ? ' <b>Ce cours a été saisi à la main (« Ne plus actualiser ») : il n\'est jamais actualisé.</b>' : delisted ? ' <b>Cette société est déclarée « plus cotée » : son cours n\'est plus actualisé.</b>' : '') + ' Souvent une erreur de <b>devise</b> (cours en HKD, USD, GBp… lu comme des euros) ou de <b>place de cotation</b> : la valeur du portefeuille et la plus-value en sont faussées. Ouvrez la fiche et vérifiez le symbole et la devise du cours.<br><span class="muted">Symbole <b>' + esc(h.ticker || '—') + '</b> · devise du cours <b>' + esc(h.currency || 'EUR') + '</b> · prix de revient en <b>' + esc(h.costCurrency || h.currency || 'EUR') + '</b>' + (h.priceAt ? ' · cours du ' + esc(fmtDate(String(h.priceAt).slice(0, 10))) : '') + '</span>',
     accept: { label: 'Ouvrir la fiche', run: () => openHoldingModal(h.id), ack: false } }));
 }
 function dcaNotices() {
