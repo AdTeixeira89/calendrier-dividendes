@@ -94,11 +94,12 @@ function renderHome(host) {
     if (cash.amount > 0 && p.date === lastPtDate) s += '\nLiquidités actuelles : ' + fmtMoney(cash.amount, baseCur(), { d: 0 }) + ' (' + cashScopeLabel(cash) + ')';
     return s;
   };
+  const chartW = Math.max(300, Math.round((($('#page') || {}).clientWidth || 640) - 80)), chartH = chartW >= 900 ? 400 : chartW >= 600 ? 360 : 300;      // le graphique s'étend sur toute la largeur de la carte (texte lisible, sans étirement)
   const hasValue = hist.points.length > 1 && hist.points.some((p) => !p.partial && p.value > 0);
   const pts = hist.points.map((p) => ({ label: lbl(p.date, view.home.period), t: dn(p.date), value: p.value, cost: p.cost, partial: p.partial, tip: tipOf(p) }));
   const costLine = pts.length > 1 && pts.every((p) => p.cost != null && !p.partial) && hist.allTx;
   const chart = hasValue
-    ? lineChart({ points: pts, cur: baseCur(), mask, title: 'Évolution de la valeur du portefeuille', costLine, tLabel: tLabel(view.home.period), h: 360 })
+    ? lineChart({ points: pts, cur: baseCur(), mask, title: 'Évolution de la valeur du portefeuille', costLine, tLabel: tLabel(view.home.period), w: chartW, h: chartH })
     : '<div class="empty" style="padding:28px 8px"><h3>Pas encore d\'historique de cours</h3><p>Actualisez les données de marché pour tracer l\'évolution de la valeur' + (state.transactions.length ? ' à partir de vos opérations importées' : '') + '.</p><button class="btn primary" type="button" data-do="refresh">' + icon('refresh') + 'Actualiser les données</button></div>';
   const notes = [], hn = [];
   if (hasValue) {

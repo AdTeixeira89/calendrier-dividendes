@@ -404,7 +404,7 @@ function simpleBars(items, cur, label) {
 
 /* Courbe (aire + ligne) avec zones de survol / toucher. points : [{ label, value }], ref : ligne de référence facultative. */
 function lineChart(o) {
-  const W = 640, H = o.h || 220, L = 52, R = 10, T = 12, B = 26, pts = o.points, n = pts.length, mask = !!o.mask;
+  const W = o.w || 640, H = o.h || 220, L = 52, R = 10, T = 12, B = 26, pts = o.points, n = pts.length, mask = !!o.mask;
   if (n < 2) return '<div class="muted" style="padding:24px 0;text-align:center">' + esc(o.empty || 'Pas assez de données pour tracer la courbe.') + '</div>';
   const vals = pts.map((p) => p.value).concat(o.ref ? [o.ref.value] : [], o.costLine ? pts.map((p) => p.cost) : [], o.zero ? [0] : []);
   let lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);

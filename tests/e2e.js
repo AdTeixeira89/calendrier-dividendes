@@ -1137,14 +1137,13 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     await p.evaluate(() => { state.settings.news = false; saveState(); renderPage(); }); await p.waitForTimeout(200); eq(await p.locator('#newsBox').count(), 0, 'désactivable'); eq(p.errors, [], 'aucune erreur JS');
   });
 
-  await test('accueil : Dividendes puis Actualités l\'un sous l\'autre à droite, sur la même hauteur que la carte Valeur du portefeuille (carte de gauche inchangée) ; empilés sur mobile sans débordement', async () => {
+  await test('accueil : le graphique occupe toute la largeur, Dividendes et Actualités côte à côte juste en dessous ; empilés sur mobile sans débordement', async () => {
     const p = await device({ guest: true, seed: PSEED(3), viewport: { width: 1280, height: 1000 } }); await p.open(); await p.waitForSelector('#divCardEl'); await p.waitForSelector('#newsBox .news-card'); await p.waitForTimeout(300);
-    const geo = () => p.evaluate(() => { const r = (e) => { const b = document.querySelector(e).getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom), Math.round(b.left), Math.round(b.right)]; }; return { hero: r('.hero'), div: r('#divCardEl'), news: r('#newsBox .news-card') }; });
-    let g = await geo(); ok(Math.abs(g.div[0] - g.hero[0]) <= 2, 'Dividendes aligné en haut sur la carte Valeur : ' + JSON.stringify(g)); ok(Math.abs(g.news[1] - g.hero[1]) <= 3, 'bas des Actualités = bas de la carte Valeur : ' + JSON.stringify(g));
-    ok(g.news[0] >= g.div[1] && g.div[2] === g.news[2], 'Actualités sous Dividendes, même colonne'); ok(g.div[2] > g.hero[3], 'colonne de droite à côté de la carte Valeur'); await shot(p, 'home-equal');
-    await p.setViewportSize({ width: 1000, height: 1000 }); await p.waitForTimeout(500); g = await geo(); ok(Math.abs(g.news[1] - g.hero[1]) <= 3 && g.news[0] >= g.div[1], 'après redimensionnement : ' + JSON.stringify(g));
-    await p.evaluate(() => { state.settings.news = false; saveState(); renderPage(); }); await p.waitForTimeout(500); await shot(p, 'home-nonews'); const g2 = await p.evaluate(() => { const h = document.querySelector('.hero').getBoundingClientRect(), d = document.querySelector('#divCardEl').getBoundingClientRect(); return [Math.round(h.top), Math.round(h.bottom), Math.round(d.top), Math.round(d.bottom)]; });
-    ok(Math.abs(g2[3] - g2[1]) <= 6 && Math.abs(g2[2] - g2[0]) <= 2, 'sans actualités : Dividendes remplit la hauteur de la carte Valeur : ' + g2.join('/'));
+    const geo = () => p.evaluate(() => { const r = (e) => { const b = document.querySelector(e).getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom), Math.round(b.left), Math.round(b.right)]; }; return { hero: r('.hero'), div: r('#divCardEl'), news: r('#newsBox .news-card'), page: r('#page') }; });
+    let g = await geo(); ok(g.hero[1] <= g.div[0] + 2 && g.hero[1] <= g.news[0] + 2, 'Dividendes et Actualités sous la carte Valeur (graphique) : ' + JSON.stringify(g)); ok(Math.abs(g.div[0] - g.news[0]) <= 3 && g.div[3] <= g.news[2] + 1, 'côte à côte, sur la même ligne : ' + JSON.stringify(g));
+    ok(g.hero[3] - g.hero[2] >= g.page[3] - g.page[2] - 52 && g.div[2] === g.hero[2] && g.news[3] === g.hero[3], 'le graphique occupe toute la largeur, les deux cartes du dessous aussi : ' + JSON.stringify(g)); await shot(p, 'home-equal');
+    await p.setViewportSize({ width: 1000, height: 1000 }); await p.waitForTimeout(500); g = await geo(); ok(g.hero[1] <= g.div[0] + 2 && g.hero[3] - g.hero[2] >= g.page[3] - g.page[2] - 52, 'après redimensionnement (1000 px) : ' + JSON.stringify(g));
+    await p.evaluate(() => { state.settings.news = false; saveState(); renderPage(); }); await p.waitForTimeout(500); await shot(p, 'home-nonews'); const g2 = await p.evaluate(() => { const r = (e) => { const b = document.querySelector(e).getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom), Math.round(b.left), Math.round(b.right)]; }; return { hero: r('.hero'), div: r('#divCardEl') }; }); ok(g2.hero[1] <= g2.div[0] + 2 && g2.div[2] <= g2.hero[2] + 1 && g2.div[3] >= g2.hero[3] - 1, 'sans actualités : Dividendes pleine largeur sous le graphique : ' + JSON.stringify(g2));
     const m = await device({ guest: true, seed: PSEED(3), mobile: true, viewport: { width: 390, height: 844 } }); await m.open(); await m.waitForSelector('#divCardEl'); await m.waitForTimeout(300);
     const mw = await m.evaluate(() => [document.documentElement.scrollWidth, innerWidth, document.querySelector('#divCardEl').offsetHeight, document.querySelector('.hero').getBoundingClientRect().bottom <= document.querySelector('#divCardEl').getBoundingClientRect().top + 1]); ok(mw[0] <= mw[1] + 1, 'pas de défilement horizontal : ' + mw.join('/')); ok(mw[2] < 520 && mw[3], 'empilés sur mobile, Dividendes de hauteur normale : ' + mw.join('/'));
     eq(p.errors, [], 'aucune erreur JS');
@@ -1570,6 +1569,15 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     const q = await device({ guest: true, seed: SEED(1), mobile: true, viewport: { width: 390, height: 800 } }); await q.open(); ok(!(await q.evaluate(() => getComputedStyle(document.querySelector('.sidebar')).display !== 'none')) && (await q.evaluate(() => getComputedStyle(document.querySelector('.tabbar')).display !== 'none')), 'téléphone : barre d\'onglets en bas'); eq(p.errors.concat(q.errors), [], 'aucune erreur JS');
   });
 
+  await test('menu en haut : cloche, actualisation et choix du portefeuille sur la même ligne que le menu (≥ 1180 px) ; deux lignes en dessous', async () => {
+    RELAY.old = false;
+    const p = await device({ guest: true, seed: SEED(2), viewport: { width: 1400, height: 900 } }); await p.open();
+    const rows = () => p.evaluate(() => { const y = (s) => { const el = document.querySelector(s), r = el.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom), Math.round(r.left), Math.round(r.right), getComputedStyle(el).display]; }; return { nav: y('.sidebar'), link: y('.sidebar .nav-link'), bell: y('#bellBtn'), sel: y('#acctSel'), page: y('#page') }; });
+    let g = await rows(); ok(g.bell[0] >= g.nav[0] - 1 && g.bell[1] <= g.nav[1] + 1 && g.sel[0] >= g.nav[0] - 1 && g.sel[1] <= g.nav[1] + 1, '1400 px : cloche et portefeuille dans la barre du menu : ' + JSON.stringify(g)); ok(g.bell[2] > g.link[3], 'à droite des entrées du menu'); ok(g.page[0] <= g.nav[1] + 20, 'une seule barre : la page commence juste dessous');
+    await p.click('#bellBtn'); await p.waitForSelector('#bellPanel:not(.hide)'); await p.keyboard.press('Escape'); await p.selectOption('#acctSel', 'all');
+    await p.setViewportSize({ width: 1050, height: 900 }); await p.waitForTimeout(400); g = await rows(); ok(g.bell[0] >= g.nav[1] - 2, '1050 px : barre de contrôle sous le menu (pas de chevauchement) : ' + JSON.stringify(g)); eq(p.errors, [], 'aucune erreur JS');
+  });
+
   await test('dividendes dus : positions détenues ET clôturées, achats datés ; un brouillon n\'est pas un versement réel ; rien n\'est enregistré et rien n\'est ajouté au perçu', async () => {
     RELAY.old = false;
     const base = { type: 'stock', instrumentType: 'EQUITY', logo: null, source: 'degiro', derived: true, addedAt: '2026-01-01', account: 'main', dividend: { lastAmount: .26, frequency: 'quarterly', anchorMonth: 2, dateKind: 'ex' } };
@@ -1660,7 +1668,7 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     ok(/AUJOURD'HUI( ›)? \| \+20\s?€/i.test(pg) && /\+1,69\s?%/.test(pg), 'plus-value journalière = 10 × (120 − 118) = +20 € : l\'achat du jour (Bêta) ne compte pas : ' + pg.slice(0, 500));
     ok(!(await p.locator('.xirr-chip').count()) && !/Rendement annuel moyen|annualisé/i.test(pg), 'le taux de rendement annuel n\'est plus affiché');
     const geo = await p.evaluate(() => { const cs = Array.from(document.querySelectorAll('#page .card')), hero = cs.find((c) => c.classList.contains('hero')), div = cs.find((c) => /^Dividendes/.test((c.querySelector('h3') || {}).textContent || '')), perf = cs.find((c) => /^PERFORMANCES/.test((c.querySelector('h3') || {}).textContent || '')); const r = (e) => e.getBoundingClientRect(); return { hero: r(hero), div: r(div), perf: r(perf) }; });
-    ok(geo.hero.right <= geo.div.left + 1 && Math.abs(geo.hero.top - geo.div.top) < 4, 'ordinateur : valeur et dividendes côte à côte : ' + JSON.stringify([geo.hero.left, geo.hero.right, geo.div.left, geo.hero.top, geo.div.top]));
+    ok(geo.hero.bottom <= geo.div.top + 2 && geo.hero.left === geo.div.left, 'ordinateur : valeur (graphique pleine largeur) puis dividendes en dessous : ' + JSON.stringify([geo.hero.left, geo.hero.right, geo.div.left, geo.hero.top, geo.div.top]));
     ok(geo.perf.top >= Math.max(geo.hero.bottom, geo.div.bottom) - 1, 'PERFORMANCES en dessous des deux');
     ok(/PERFORMANCES/.test(pg) && /Les plus rentables/i.test(pg) && /Les plus négatives/i.test(pg) && !/vs PRU/i.test(pg), 'carte PERFORMANCES : listes, sans « vs PRU » : ' + pg.slice(pg.indexOf('PERFORMANCES')));
     // historique < 1 an : données insuffisantes, jamais un chiffre trompeur
@@ -1684,7 +1692,7 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     ok(/\+600\s?€/.test(best[0]) && /(−|-)500\s?€/.test(worst[0]), 'gain en euros affiché : ' + best[0] + ' // ' + worst[0]);
     eq(await p.locator('.card:has(h3:text("PERFORMANCES")) svg').count() - await p.locator('.card:has(h3:text("PERFORMANCES")) .avatar svg').count(), 0, 'aucun graphique dans PERFORMANCES'); ok(!/vs PRU/i.test(await p.locator('#page').innerText()), 'aucune mention « vs PRU »');
     const g = await p.evaluate(() => { const cs = Array.from(document.querySelectorAll('#page .card')), f = (re) => cs.find((c) => re.test((c.querySelector('h3') || {}).textContent || '') || (re.source === 'hero' && c.classList.contains('hero'))); const r = (e) => e.getBoundingClientRect(); return { hero: r(cs.find((c) => c.classList.contains('hero'))), div: r(f(/^Dividendes/)), perf: r(f(/^PERFORMANCES/)) }; });
-    ok(g.hero.right <= g.div.left + 1 && Math.abs(g.hero.top - g.div.top) < 4, 'ordinateur : côte à côte'); ok(g.perf.top >= Math.max(g.hero.bottom, g.div.bottom) - 1, 'PERFORMANCES dessous');
+    ok(g.hero.bottom <= g.div.top + 2 && g.hero.left === g.div.left, 'ordinateur : valeur (graphique pleine largeur) puis dividendes en dessous'); ok(g.perf.top >= Math.max(g.hero.bottom, g.div.bottom) - 1, 'PERFORMANCES dessous');
     // peu de positions : aucune position négative dans « rentables », aucune positive dans « négatives »
     const s2 = SEED(0); s2.holdings = [H(0, { name: 'Gagnant', avgCost: 100, price: 120 }), H(1, { name: 'Perdant', avgCost: 100, price: 80 })];
     const q = await device({ guest: true, seed: s2 }); await q.open(); await q.waitForSelector('.perf-cols'); const qt = (n) => q.locator('.perf-cols > div').nth(n).innerText();

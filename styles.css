@@ -602,3 +602,23 @@ html{overscroll-behavior-y:contain}
   html[data-nav="menu"] .nav-burger{display:inline-flex}
   html[data-nav="menu"] .topbar .brand-m{display:flex}
 }
+
+/* ---------- accueil (≥ 900 px) : le graphique occupe toute la largeur, Dividendes et Actualités côte à côte JUSTE EN DESSOUS ---------- */
+@media (min-width:900px){
+  .home-top2{grid-template-columns:minmax(0,1fr);align-items:start}
+  .home-top2 .home-right{order:1;position:static;min-height:0}
+  .home-top2 .home-right-in{position:static;inset:auto;display:grid;flex-direction:row;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:16px;align-items:stretch}
+  .home-top2 .home-right-in:not(:has(.home-news)){grid-template-columns:minmax(0,1fr)}
+  .home-news{display:flex;min-height:0}
+  .home-news .news-card{height:100%;min-height:0;width:100%}
+  .home-news .news-scroll{max-height:200px;overflow-y:auto}
+}
+/* ---------- menu en haut (≥ 1180 px) : cloche, actualisation et choix du portefeuille sur la MÊME ligne que le menu ---------- */
+html[data-nav="top"] .sidebar{box-sizing:border-box}
+@media (min-width:960px){ html[data-nav="top"] .sidebar{height:var(--navbar-h)} }
+@media (min-width:1180px){
+  html[data-nav="top"] .topbar{top:0;margin-top:calc(-1 * var(--navbar-h));height:var(--navbar-h);box-sizing:border-box;z-index:26;background:none;border:0;backdrop-filter:none;-webkit-backdrop-filter:none;padding:0 24px;pointer-events:none}
+  html[data-nav="top"] .topbar > *{pointer-events:auto}
+  html[data-nav="top"] .side-foot{display:none}
+  html[data-nav="top"] #syncChipTop{display:inline-flex}
+}
