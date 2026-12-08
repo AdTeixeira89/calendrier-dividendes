@@ -627,10 +627,13 @@ function buildShell() {
   const tabs = Object.keys(PAGES).map((k) => '<button type="button" data-go="' + k + '">' + icon(PAGES[k].icon) + '<span>' + (PAGES[k].short || PAGES[k].label) + '</span></button>').join('');
   $('#app').innerHTML = '<aside class="sidebar"><div class="brand"><img src="logo.svg" alt="">StockPilot</div>' + nav + '<div class="spacer"></div>' +
     '<div class="side-foot"><div id="syncChipSide"></div><div class="muted" style="font-size:12px;padding:0 4px" id="whoSide"></div></div></aside>' +
-    '<div class="main-col"><header class="topbar"><div class="brand-m"><img src="logo.svg" alt=""><span class="t">StockPilot</span></div><span class="grow"></span><button class="rf-btn bell-btn" type="button" id="bellBtn" aria-haspopup="dialog" aria-expanded="false" aria-label="Notifications">' + icon('bell') + '<span class="bell-badge hide"></span></button><button class="rf-btn" type="button" data-rf-btn aria-label="Actualiser">' + icon('refresh') + '</button>' +
+    '<div class="nav-scrim" id="navScrim"></div><div class="main-col"><header class="topbar"><button class="rf-btn nav-burger" type="button" id="navBurger" aria-label="Menu" aria-expanded="false">' + icon('menu') + '</button><div class="brand-m"><img src="logo.svg" alt=""><span class="t">StockPilot</span></div><span class="grow"></span><button class="rf-btn bell-btn" type="button" id="bellBtn" aria-haspopup="dialog" aria-expanded="false" aria-label="Notifications">' + icon('bell') + '<span class="bell-badge hide"></span></button><button class="rf-btn" type="button" data-rf-btn aria-label="Actualiser">' + icon('refresh') + '</button>' +
     '<label class="sr" for="acctSel">Portefeuille</label><select id="acctSel" style="min-height:36px"></select><span id="syncChipTop"></span></header>' +
     '<main id="page" tabindex="-1"></main></div><nav class="tabbar" aria-label="Navigation">' + tabs + '</nav>';
-  $$('[data-go]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go)));
+  $$('[data-go]').forEach((b) => b.addEventListener('click', () => { document.body.classList.remove('nav-open'); go(b.dataset.go); }));
+  const burger = $('#navBurger'), scrim = $('#navScrim'), setNav = (o) => { document.body.classList.toggle('nav-open', o); if (burger) burger.setAttribute('aria-expanded', String(o)); };
+  if (burger) burger.onclick = () => setNav(!document.body.classList.contains('nav-open')); if (scrim) scrim.onclick = () => setNav(false);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('nav-open')) setNav(false); });
   Notify.init();
   $('#acctSel').onchange = (e) => { if (e.target.value === '__new__') { e.target.value = view.account; openNewAccountModal(); return; } view.account = e.target.value; renderPage(); };
   $$('#syncChipSide,#syncChipTop').forEach((c) => c.addEventListener('click', () => go('settings')));
@@ -649,7 +652,8 @@ function applyAppearance() {
   const h = document.documentElement, t = state.settings.theme || 'auto', b = state.settings.bg || 'aurore';
   if (t === 'auto') h.removeAttribute('data-theme'); else h.setAttribute('data-theme', t);
   h.setAttribute('data-bg', b);
-  try { localStorage.setItem('dca_look', JSON.stringify({ theme: t, bg: b })); } catch (e) { /* ignoré */ }
+  const nv = ['top', 'side', 'menu'].indexOf(state.settings.navLayout) >= 0 ? state.settings.navLayout : 'top'; h.setAttribute('data-nav', nv);
+  try { localStorage.setItem('dca_look', JSON.stringify({ theme: t, bg: b, nav: nv })); } catch (e) { /* ignoré */ }
 }
 function renderShell() {
   applyAppearance();

@@ -581,3 +581,24 @@ html{overscroll-behavior-y:contain}
 .fxc:hover,.fxc:focus-visible{background:color-mix(in srgb,var(--border) 60%,transparent)}
 .fxc b{font-size:13px;font-variant-numeric:tabular-nums}.fxc small{font-size:10.5px;color:var(--muted);white-space:nowrap}
 .fxc.pos b{color:var(--income)}.fxc.neg b{color:var(--danger)}.fxc.muted b,.fxc.muted small{color:var(--muted)}
+
+/* ---------- disposition du menu (ordinateur et tablette, ≥ 960 px) : en haut (défaut), menu à cliquer, ou colonne à gauche ----------
+   Un menu en haut ou replié libère toute la largeur de la fenêtre pour les graphiques et les tableaux. */
+:root{--navbar-h:53px}
+.nav-burger,.nav-scrim{display:none}
+@media (min-width:960px){
+  html[data-nav="top"] .app,html[data-nav="menu"] .app{flex-direction:column}
+  html[data-nav="top"] #page,html[data-nav="menu"] #page{max-width:1680px;padding-left:24px;padding-right:24px}
+  html[data-nav="top"] .sidebar{width:auto;flex:none;height:auto;position:sticky;top:0;z-index:25;flex-direction:row;align-items:center;gap:2px;padding:7px 24px;border-right:0;border-bottom:1px solid var(--border);overflow-x:auto}
+  html[data-nav="top"] .brand{padding:0 14px 0 0;white-space:nowrap}
+  html[data-nav="top"] .nav-link{width:auto;flex:none;padding:8px 12px;white-space:nowrap}
+  html[data-nav="top"] .side-foot{border-top:0;padding:0;flex-direction:row;align-items:center;gap:10px;white-space:nowrap}
+  html[data-nav="top"] .topbar{top:var(--navbar-h);padding-top:6px;padding-bottom:6px;padding-left:24px;padding-right:24px}
+  html[data-nav="top"] #syncChipTop{display:none}      /* déjà affiché à droite de la barre de menu */
+  html[data-nav="menu"] .sidebar{display:flex;position:fixed;left:0;top:0;bottom:0;height:auto;z-index:70;transform:translateX(-104%);transition:transform .2s ease;box-shadow:none}
+  html[data-nav="menu"] body.nav-open .sidebar,body.nav-open html[data-nav="menu"] .sidebar{transform:none;box-shadow:0 0 40px rgb(0 0 0 / .25)}
+  html[data-nav="menu"] .nav-scrim{display:block;position:fixed;inset:0;background:rgb(0 0 0 / .35);z-index:65;opacity:0;pointer-events:none;transition:opacity .2s}
+  html[data-nav="menu"] body.nav-open .nav-scrim{opacity:1;pointer-events:auto}
+  html[data-nav="menu"] .nav-burger{display:inline-flex}
+  html[data-nav="menu"] .topbar .brand-m{display:flex}
+}

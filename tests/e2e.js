@@ -1549,6 +1549,26 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     const h = (await storeOf(p)).holdings[0]; eq([h.price, h.currency], [38.6, 'EUR'], 'le cours juste (38,6 €) a remplacé le cours faux (378)'); eq(await p.evaluate(() => priceSuspects().length), 0, 'plus d\'alerte'); eq(p.errors, [], 'aucune erreur JS');
   });
 
+  await test('disposition du menu : en haut (défaut, pleine largeur), menu à cliquer (☰) ou colonne à gauche, réglable dans Paramètres, mémorisé sans clignotement ; téléphone inchangé', async () => {
+    RELAY.old = false;
+    const p = await device({ guest: true, seed: SEED(2), viewport: { width: 1280, height: 900 } }); await p.open();
+    const box = (sel) => p.evaluate((s) => { const el = document.querySelector(s); if (!el) return null; const r = el.getBoundingClientRect(), cs = getComputedStyle(el); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), vis: cs.display !== 'none' && cs.visibility !== 'hidden' }; }, sel);
+    eq(await p.evaluate(() => document.documentElement.getAttribute('data-nav')), 'top', 'défaut : menu en haut');
+    let sb = await box('.sidebar'), pg = await box('#page'); ok(sb.vis && sb.y <= 2 && sb.w >= 1200 && sb.h < 90, 'barre horizontale en haut sur toute la largeur : ' + JSON.stringify(sb)); ok(pg.x < 40 && pg.w > 1200, 'les pages occupent toute la largeur : ' + JSON.stringify(pg));
+    const links = await p.evaluate(() => Array.from(document.querySelectorAll('.sidebar .nav-link')).map((b) => Math.round(b.getBoundingClientRect().y))); ok(links.length >= 5 && links.every((y) => Math.abs(y - links[0]) <= 2), 'entrées du menu alignées sur une ligne : ' + JSON.stringify(links));
+    await p.click('.sidebar [data-go="portfolio"]'); await p.waitForTimeout(300); ok(/portefeuille/i.test(await p.evaluate(() => location.hash)) || (await p.locator('#page h1').first().innerText()).length > 0, 'la navigation fonctionne');
+    // menu à cliquer
+    await p.evaluate(() => go('settings')); await p.waitForSelector('#sNav'); await p.selectOption('#sNav', 'menu'); await p.waitForTimeout(300);
+    eq(await p.evaluate(() => document.documentElement.getAttribute('data-nav')), 'menu'); sb = await box('.sidebar'); ok(sb.x + sb.w <= 2, 'menu replié hors de l\'écran : ' + JSON.stringify(sb)); ok((await box('.nav-burger')).vis, 'bouton ☰ visible'); pg = await box('#page'); ok(pg.w >= 1230, 'pages en pleine largeur : ' + JSON.stringify(pg));
+    await p.click('#navBurger'); await p.waitForTimeout(350); sb = await box('.sidebar'); ok(sb.x >= 0 && sb.w > 200, 'menu ouvert : ' + JSON.stringify(sb)); await p.click('.sidebar [data-go="home"]'); await p.waitForTimeout(400); sb = await box('.sidebar'); ok(sb.x + sb.w <= 2, 'menu refermé après le choix');
+    // colonne à gauche (classique)
+    await p.evaluate(() => go('settings')); await p.waitForSelector('#sNav'); await p.selectOption('#sNav', 'side'); await p.waitForTimeout(300);
+    sb = await box('.sidebar'); ok(sb.x === 0 && sb.w >= 200 && sb.w <= 260 && sb.h >= 800, 'colonne à gauche classique : ' + JSON.stringify(sb)); ok(!(await box('.nav-burger')).vis, 'pas de bouton ☰');
+    const st = await storeOf(p); eq(st.settings.navLayout, 'side', 'choix enregistré'); eq(await p.evaluate(() => JSON.parse(localStorage.getItem('dca_look')).nav), 'side', 'copie locale pour le démarrage sans clignotement');
+    // téléphone : barre d'onglets en bas, inchangé
+    const q = await device({ guest: true, seed: SEED(1), mobile: true, viewport: { width: 390, height: 800 } }); await q.open(); ok(!(await q.evaluate(() => getComputedStyle(document.querySelector('.sidebar')).display !== 'none')) && (await q.evaluate(() => getComputedStyle(document.querySelector('.tabbar')).display !== 'none')), 'téléphone : barre d\'onglets en bas'); eq(p.errors.concat(q.errors), [], 'aucune erreur JS');
+  });
+
   await test('dividendes dus : positions détenues ET clôturées, achats datés ; un brouillon n\'est pas un versement réel ; rien n\'est enregistré et rien n\'est ajouté au perçu', async () => {
     RELAY.old = false;
     const base = { type: 'stock', instrumentType: 'EQUITY', logo: null, source: 'degiro', derived: true, addedAt: '2026-01-01', account: 'main', dividend: { lastAmount: .26, frequency: 'quarterly', anchorMonth: 2, dateKind: 'ex' } };

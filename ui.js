@@ -54,6 +54,7 @@ function relDays(iso) {
 
 /* ---------- icônes ---------- */
 const ICONS = {
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   pie: '<path d="M12 3v9h9A9 9 0 1 1 12 3z"/><path d="M15 3.6A9 9 0 0 1 20.4 9H15z"/>',
   coins: '<circle cx="9" cy="9" r="5.5"/><path d="M14 5.2A5.5 5.5 0 1 1 9.8 14.8"/><path d="M9 7v4m-1.5-3h2.2"/>',
   home: '<path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4v-5H9v5H5a1 1 0 0 1-1-1z"/>',
