@@ -14,6 +14,9 @@ const assert = require('assert'), fs = require('fs'), path = require('path');
     r = await call('https://x.dev/translate?t=Hello%20world'); assert.deepStrictEqual(await r.json(), { translations: ['Bonjour le monde'] }, 'segments Google assemblés');
     assert.strictEqual((await call('https://x.dev/translate')).status, 400); assert.strictEqual((await call('https://x.dev/translate?t=a', { Origin: 'https://evil.dev' })).status, 403, 'origine non autorisée');
     assert.strictEqual((await call('https://x.dev/news?symbol=' + encodeURIComponent('A B'))).status, 400, 'symbole invalide refusé');
+    let seen = null; globalThis.fetch = async (u) => { seen = String(u); return { ok: true, status: 200, text: async () => '{"timeseries":{"result":[]}}' }; };
+    r = await call('https://x.dev/fundamentals?symbol=ABBN.SW'); assert.strictEqual(r.status, 200); assert.ok(/fundamentals-timeseries\/v1\/finance\/timeseries\/ABBN\.SW\?/.test(seen) && /annualNetIncome/.test(seen) && /trailingFreeCashFlow/.test(seen), 'route /fundamentals : comptes annuels et 12 mois glissants');
+    assert.strictEqual((await call('https://x.dev/fundamentals?symbol=' + encodeURIComponent('A B'))).status, 400, 'symbole invalide refusé (comptes)');
   } finally { globalThis.fetch = real; }
   console.log('ok   relais : traduction avec secours (Google puis MyMemory), échec = null, origine et symbole validés');
 })().catch((e) => { console.log('FAIL relais\n   ', e.message); process.exitCode = 1; });

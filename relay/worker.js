@@ -1,7 +1,7 @@
 /* Relais Cloudflare Workers pour Calendrier Dividendes.
    Yahoo Finance n'autorise pas les appels directs depuis une page web (CORS) :
    ce relais les fait à la place du navigateur et ajoute l'en-tête manquant.
-   Il n'expose que deux routes en lecture seule et n'accepte que votre site. */
+   Il n'expose que des routes en lecture seule et n'accepte que votre site. */
 
 const ALLOWED_ORIGINS = [
   'https://adteixeira89.github.io',
@@ -83,13 +83,24 @@ export default {
       const q = (url.searchParams.get('q') || '').trim();
       if(!q || q.length > 80) return reply({ error: 'Requête invalide' }, 400, origin);
       target = `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=8&newsCount=0&listsCount=0`;
+    }else if(url.pathname === '/fundamentals'){
+      // Comptes publiés (bilan, résultats, flux de trésorerie) d'un titre, pour le Scanner d'actions : séries annuelles et 12 mois glissants.
+      const symbol = (url.searchParams.get('symbol') || '').trim();
+      if(!/^[A-Za-z0-9.\-^=]{1,20}$/.test(symbol)) return reply({ error: 'Symbole invalide' }, 400, origin);
+      const names = ['TotalRevenue', 'OperatingRevenue', 'NormalizedEBITDA', 'EBITDA', 'EBIT', 'OperatingIncome', 'NetIncomeCommonStockholders', 'NetIncome', 'InterestExpense',
+        'TotalDebt', 'NetDebt', 'CashAndCashEquivalents', 'CashCashEquivalentsAndShortTermInvestments', 'StockholdersEquity', 'CommonStockEquity', 'CurrentAssets',
+        'CurrentLiabilities', 'FreeCashFlow', 'InvestedCapital', 'TaxRateForCalcs', 'CashDividendsPaid', 'OrdinarySharesNumber'];
+      const trailing = ['NormalizedEBITDA', 'NetIncomeCommonStockholders', 'NetIncome', 'FreeCashFlow', 'CashDividendsPaid'];
+      const types = names.map((n) => 'annual' + n).concat(trailing.map((n) => 'trailing' + n)).join(',');
+      target = `https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/${encodeURIComponent(symbol)}?merge=false&period1=1400000000&period2=${Math.floor(Date.now() / 1000) + 31536000}&type=${types}`;
+      ttl = 43200;                      // comptes : 12 h de cache (ils changent quelques fois par an)
     }else if(url.pathname === '/news'){
       // Actualités Yahoo Finance d'un titre (gratuit, sans clé).
       const symbol = (url.searchParams.get('symbol') || '').trim();
       if(!/^[A-Za-z0-9.\-^=]{1,20}$/.test(symbol)) return reply({ error: 'Symbole invalide' }, 400, origin);
       target = `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(symbol)}&quotesCount=0&newsCount=10&listsCount=0`;
     }else{
-      return reply({ error: 'Route inconnue (utilisez /chart, /search, /news ou /translate)' }, 404, origin);
+      return reply({ error: 'Route inconnue (utilisez /chart, /search, /news, /fundamentals ou /translate)' }, 404, origin);
     }
 
     // Cache de 6 h côté Cloudflare : ménage Yahoo et accélère les relances.

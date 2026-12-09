@@ -61,6 +61,7 @@ const YAHOO = {
   'LHYF2.F': { name: 'Lhyfe SA (Francfort)', cur: 'EUR', type: 'EQUITY', price: 2.2, divs: [] }
 };
 const ISIN = { 'FR0000120073': 'AI.PA', 'US0378331005': 'AAPL', 'IE00B4L5Y983': 'IWDA.AS', 'FR0000120271': 'TTE.PA', 'DK0062498333': 'NOVO-B.CO', 'FR0014009YQ1': ['ALHYF.PA', 'LHYFE.PA'], 'FR0014009YQ2': ['ALHYF.PA', 'LHYFE.PA', 'LHYF2.F'] };
+const FUND = { 'AAPL': { OrdinarySharesNumber: [15e9, 15e9, 15e9, 15e9], NetIncome: [80e9, 90e9, 95e9, 100e9], TotalRevenue: [300e9, 330e9, 360e9, 400e9], NormalizedEBITDA: [110e9, 120e9, 125e9, 130e9], EBIT: [100e9, 105e9, 110e9, 120e9], InterestExpense: [3e9, 3e9, 3e9, 3e9], NetDebt: [50e9, 50e9, 50e9, 40e9], StockholdersEquity: [60e9, 62e9, 65e9, 70e9], InvestedCapital: [150e9, 150e9, 150e9, 160e9], TaxRateForCalcs: [0.16, 0.16, 0.16, 0.16], CurrentAssets: [130e9, 130e9, 135e9, 140e9], CurrentLiabilities: [120e9, 125e9, 125e9, 130e9], FreeCashFlow: [80e9, 85e9, 90e9, 100e9], CashDividendsPaid: [-14e9, -15e9, -15e9, -15e9] } };
 const RELAY = { old: false };    // true : simule l'ancienne version du relais (5 ans mensuels, ignore range / interval)
 function chartSeries(y, interval) {
   if (interval === '1d' && !RELAY.old) {           // quotidien : ~3 ans de séances, cours en hausse régulière jusqu'au dernier cours
@@ -79,6 +80,13 @@ async function mockRelay(route) {
     const t = u.searchParams.get('symbol'); RELAY.newsCalls = (RELAY.newsCalls || []).concat(t);
     const now = Math.floor(Date.now() / 1000);
     return j({ news: t === 'AAPL' ? [{ title: 'Apple relève ses prévisions', publisher: 'Test Wire', link: 'https://example.com/a', providerPublishTime: now - 7200, relatedTickers: ['AAPL'] }, { title: 'Panorama des marchés', publisher: 'Test Wire', link: 'https://example.com/b', providerPublishTime: now - 3600, relatedTickers: ['AAPL', 'MSFT', 'NVDA', 'TSLA'] }, { title: 'Lien dangereux', publisher: 'X', link: 'javascript:alert(1)', providerPublishTime: now, relatedTickers: ['AAPL'] }] : [] });
+  }
+  if (u.pathname === '/fundamentals') {
+    RELAY.fundCalls = (RELAY.fundCalls || []).concat(u.searchParams.get('symbol'));
+    if (RELAY.fundOld) return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ error: 'Route inconnue' }) });
+    const F = FUND[u.searchParams.get('symbol')]; if (!F) return j({ timeseries: { result: [], error: null } });
+    const yr = (vals) => vals.map((v, i) => ({ asOfDate: (2022 + i) + '-12-31', reportedValue: { raw: v }, currencyCode: 'USD' }));
+    return j({ timeseries: { result: Object.keys(F).map((k) => ({ meta: { type: ['annual' + k] }, ['annual' + k]: yr(F[k]) })) } });
   }
   return route.fulfill({ status: 404 });
 }
@@ -688,9 +696,40 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
   const HP = (i, o) => H(i, Object.assign({ price: 60 + i * 10, priceAt: '2026-10-09', avgCost: 50, quantity: 10, sector: ['Technology', 'Healthcare', 'Energy'][i % 3], country: ['États-Unis', 'France', 'Allemagne'][i % 3], hist: { from: ymAgo(24), c: Array.from({ length: 25 }, (_, k) => 40 + (k * (20 + i * 10)) / 24) } }, o || {}));
   const PSEED = (n, o) => { const x = SEED(0); x.holdings = Array.from({ length: n }, (_, i) => HP(i, o)); return x; };
 
-  await test('navigation : 5 rubriques, anciens liens (#/historique…) redirigés vers Dividendes, retour arrière cohérent', async () => {
+  await test('scanner : une rubrique du menu, 15 ratios réels (pas de chiffres de démonstration), note, devises, erreurs claires', async () => {
     const p = await device({ guest: true, seed: PSEED(3) }); await p.open();
-    const labels = await p.locator('.sidebar .nav-link').allInnerTexts(); eq(labels.map((x) => x.trim()), ['Accueil', 'Mon portefeuille', 'Répartition', 'Dividendes', 'Paramètres'], 'rubriques');
+    await p.click('.sidebar [data-go=scanner]'); await p.waitForTimeout(300); ok(p.url().endsWith('#/scanner'), 'lien scanner : ' + p.url());
+    ok(await p.locator('#scnIn').count(), 'champ de recherche'); ok(!(await p.locator('.scn-company').count()), 'aucun résultat avant la saisie (pas de données figées)');
+    await p.fill('#scnIn', 'aapl'); await p.click('#scnGo'); await p.waitForSelector('.scn-company', { timeout: 8000 });
+    eq(await p.locator('.scn-ratio').count(), 15, '15 ratios'); eq((RELAY.fundCalls || []).slice(-1)[0], 'AAPL', 'comptes demandés pour le bon symbole');
+    const per = await p.locator('.scn-ratio', { hasText: 'PER' }).first().innerText(); ok(/28,5×/.test(per), 'PER = 190 $ × 15 Md / 100 Md = 28,5 : ' + per);
+    const sc = (await p.locator('.scn-ring .mid b').innerText()).trim(); ok(/^\d(,\d)?$|^10$/.test(sc), 'note sur 10 : ' + sc); ok(await p.locator('.scn-verdict h3').innerText(), 'verdict');
+    ok(/Apple/.test(await p.locator('.scn-company h2').innerText()), 'nom de la société');
+    ok(await p.locator('.scn-pill.g').count() > 0 && await p.locator('.scn-pill.r').count() > 0, 'pastilles vertes et rouges');
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/scanner.png', fullPage: true });
+    const dd = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); ok(dd <= 1, 'pas de défilement horizontal : ' + dd);
+    await p.click('#scnAdd'); await p.waitForTimeout(300); eq(await p.inputValue('#hTicker'), 'AAPL', 'Ajouter au portefeuille : ticker prérempli'); await p.keyboard.press('Escape'); await p.click('[data-close]').catch(() => {});
+    await p.goto(BASE + '/index.html#/scanner'); await p.waitForTimeout(500);
+    await p.fill('#scnIn', 'ZZZZ'); await p.click('#scnGo'); await p.waitForSelector('.scn-err', { timeout: 8000 }); ok(/Aucun titre|Symbole inconnu|No data/i.test(await p.locator('.scn-err').innerText()), 'titre inconnu : message clair');
+    await p.fill('#scnIn', 'IWDA.AS'); await p.click('#scnGo'); await p.waitForSelector('.scn-err', { timeout: 8000 }); ok(/ETF/.test(await p.locator('.scn-err').innerText()), 'ETF : pas de comptes');
+    await p.fill('#scnIn', 'TTE.PA'); await p.click('#scnGo'); await p.waitForSelector('.scn-err', { timeout: 8000 }); ok(/ne publie pas de comptes/.test(await p.locator('.scn-err').innerText()), 'comptes absents : message clair');
+    RELAY.fundOld = true; try { await p.fill('#scnIn', 'AAPL'); await p.evaluate(() => { try { localStorage.removeItem('scanner_v1'); } catch (e) { /* ok */ } }); await p.click('#scnRef').catch(() => {}); await p.click('#scnGo'); await p.waitForSelector('.scn-err', { timeout: 8000 }); ok(/Relais à mettre à jour/.test(await p.locator('.scn-err').innerText()) && await p.locator('#scnHelp').count(), 'ancien relais : message et aide'); } finally { RELAY.fundOld = false; }
+    await p.close();
+  });
+  await test('scanner : mobile (390 px), mes actifs en raccourcis, mise en cache des comptes 12 h', async () => {
+    const p = await device({ guest: true, seed: PSEED(3), viewport: { width: 390, height: 800 } }); await p.open();
+    await p.goto(BASE + '/index.html#/scanner'); await p.waitForTimeout(500);
+    ok(await p.locator('.scn-chip').count() >= 4, 'raccourcis'); RELAY.fundCalls = [];
+    await p.click('.scn-chip[data-scn=AAPL]'); await p.waitForSelector('.scn-company', { timeout: 8000 }); eq(RELAY.fundCalls.length, 1, 'un appel');
+    await p.click('.scn-chip[data-scn=AAPL]'); await p.waitForSelector('.scn-company', { timeout: 8000 }); await p.waitForTimeout(300); eq(RELAY.fundCalls.length, 1, 'deuxième analyse servie par le cache (aucun nouvel appel)');
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/scanner-mobile.png', fullPage: true });
+    const dd = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); ok(dd <= 1, 'mobile : pas de défilement horizontal : ' + dd);
+    await p.close();
+  });
+
+  await test('navigation : 6 rubriques, anciens liens (#/historique…) redirigés vers Dividendes, retour arrière cohérent', async () => {
+    const p = await device({ guest: true, seed: PSEED(3) }); await p.open();
+    const labels = await p.locator('.sidebar .nav-link').allInnerTexts(); eq(labels.map((x) => x.trim()), ['Accueil', 'Mon portefeuille', 'Répartition', 'Dividendes', 'Scanner', 'Paramètres'], 'rubriques');
     await p.click('.sidebar [data-go=allocation]'); await p.waitForTimeout(200); ok(p.url().endsWith('#/repartition'), 'lien répartition : ' + p.url());
     ok(await p.locator('#basisSeg').count(), 'page répartition affichée');
     for (const [h, tab] of [['#/historique', 'history'], ['#/statistiques', 'stats'], ['#/calendrier', 'calendar'], ['#/dividendes/historique', 'history']]) {
@@ -1569,7 +1608,7 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     const q = await device({ guest: true, seed: SEED(1), mobile: true, viewport: { width: 390, height: 800 } }); await q.open(); ok(!(await q.evaluate(() => getComputedStyle(document.querySelector('.sidebar')).display !== 'none')) && (await q.evaluate(() => getComputedStyle(document.querySelector('.tabbar')).display !== 'none')), 'téléphone : barre d\'onglets en bas'); eq(p.errors.concat(q.errors), [], 'aucune erreur JS');
   });
 
-  await test('menu en haut : cloche, actualisation et choix du portefeuille sur la même ligne que le menu (≥ 1180 px) ; deux lignes en dessous', async () => {
+  await test('menu en haut : cloche, actualisation et choix du portefeuille sur la même ligne que le menu (≥ 1400 px) ; deux lignes en dessous', async () => {
     RELAY.old = false;
     const p = await device({ guest: true, seed: SEED(2), viewport: { width: 1400, height: 900 } }); await p.open();
     const rows = () => p.evaluate(() => { const y = (s) => { const el = document.querySelector(s), r = el.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom), Math.round(r.left), Math.round(r.right), getComputedStyle(el).display]; }; return { nav: y('.sidebar'), link: y('.sidebar .nav-link'), bell: y('#bellBtn'), sel: y('#acctSel'), page: y('#page') }; });

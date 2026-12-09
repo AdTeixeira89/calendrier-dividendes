@@ -244,6 +244,16 @@
       return { symbol, currency: pence ? 'GBP' : (meta.currency || null), items };
     }
 
+    /* Comptes publiés (Scanner d'actions) : { currency, annual, ttm } ou lève une erreur explicite. Route /fundamentals du relais (relais ancien : message dédié). */
+    async function fetchFundamentals(symbol) {
+      let data;
+      try { data = await call('/fundamentals?symbol=' + encodeURIComponent(symbol)); }
+      catch (e) { if (/code 404/.test(e.message)) throw Object.assign(new Error('Votre relais Cloudflare ne connaît pas encore la route « /fundamentals » : mettez-le à jour avec le fichier relay/worker.js du dépôt (Paramètres → Données de marché).'), { oldRelay: true }); throw e; }
+      const S = root.Scanner || (typeof require === 'function' ? require('./scanner.js') : null), f = S ? S.parseFundamentals(data) : null;
+      if (!f) throw Object.assign(new Error('Yahoo Finance ne publie pas de comptes pour ce titre (ETF, fonds, société très récente ou symbole incorrect).'), { noData: true });
+      return f;
+    }
+
     async function fetchNews(symbol) {
       const data = await call('/news?symbol=' + encodeURIComponent(symbol));
       return parseNews(data, symbol);
@@ -270,7 +280,7 @@
       }));
     }
 
-    return { relayVersion: () => relayVer, call, search, candidates, suggestSymbols, fetchAsset, fetchSplits, fetchDividends, fetchNews, translate, translateDirect };
+    return { relayVersion: () => relayVer, call, search, candidates, suggestSymbols, fetchAsset, fetchSplits, fetchDividends, fetchFundamentals, fetchNews, translate, translateDirect };
   }
 
   /* Créneaux de versement (mois → montant) quand l'actif verse plusieurs fois par an des montants INÉGAUX

@@ -600,9 +600,10 @@ const PAGES = {
   portfolio: { label: 'Mon portefeuille', short: 'Portefeuille', icon: 'wallet', render: (h) => renderPortfolio(h) },
   allocation: { label: 'Répartition', icon: 'pie', render: (h) => renderAllocation(h) },
   dividends: { label: 'Dividendes', icon: 'coins', render: (h) => renderDividends(h) },
+  scanner: { label: 'Scanner', icon: 'scan', render: (h) => renderScanner(h) },
   settings: { label: 'Paramètres', short: 'Réglages', icon: 'settings', render: (h) => renderSettings(h) }
 };
-const SLUG = { home: 'accueil', portfolio: 'portefeuille', allocation: 'repartition', dividends: 'dividendes', settings: 'parametres' };
+const SLUG = { home: 'accueil', portfolio: 'portefeuille', allocation: 'repartition', dividends: 'dividendes', scanner: 'scanner', settings: 'parametres' };
 const DIV_SLUG = { calendar: 'calendrier', history: 'historique', stats: 'statistiques' };
 /* Anciens liens conservés : #/calendrier, #/historique, #/statistiques ouvrent l'onglet correspondant des Dividendes. */
 function go(page) {
