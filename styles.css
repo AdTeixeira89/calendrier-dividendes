@@ -668,3 +668,21 @@ html[data-nav="top"] .sidebar{box-sizing:border-box}
   .scn-ratio{grid-template-columns:1fr auto;grid-template-rows:auto auto} .scn-rinfo{grid-row:1 / span 2} .scn-rval{grid-column:2;grid-row:1} .scn-pill{grid-column:2;grid-row:2;min-width:0}
   .scn-wrow{grid-template-columns:100px 1fr 40px} .scn-scale .lab{font-size:10px}
 }
+
+/* ---------- Scanner dans le portefeuille : colonne « Note /10 », synthèse, bandeau « Total du portefeuille » ---------- */
+.scn-np{border:0;border-radius:999px;padding:3px 11px;font-weight:800;font-size:13px;font-variant-numeric:tabular-nums;cursor:pointer;line-height:1.4}
+.scn-np.g{color:var(--income);background:var(--income-soft)} .scn-np.a{color:var(--warn);background:var(--warn-soft)} .scn-np.r{color:var(--danger);background:var(--danger-soft)} .scn-np.n{color:var(--faint);background:var(--surface-2);border:1px dashed var(--border-strong)}
+.scn-np.old{outline:1.5px dashed var(--border-strong);outline-offset:1px}
+.scn-an{border:1px solid var(--border-strong);background:var(--surface);color:var(--accent);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;cursor:pointer}
+.scn-sheet h2{margin:0 0 12px;font-size:18px;padding-right:28px} .scn-sheet .scn-body,.scn-sheet>.card,.scn-sheet>.scn-err,.scn-sheet>.scn-note,.scn-sheet>.scn-legend{margin-top:12px}
+.scn-sum{margin-bottom:12px} .scn-sum-h{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px} .scn-sum-h h3{margin:0;font-size:15px}
+.scn-sum-grid,.scn-band-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.scn-sum-grid>div,.scn-band-grid>div{display:flex;flex-direction:column;gap:3px;min-width:0} .scn-sum-grid span,.scn-band-grid span{font-size:12px;color:var(--muted)}
+.scn-sum-grid b,.scn-band-grid b{font-size:22px;line-height:1.15;font-variant-numeric:tabular-nums} .scn-sum-grid b em,.scn-band-grid b em{font-size:13px;font-weight:600;color:var(--muted);font-style:normal} .scn-sum-grid small{font-size:11.5px;color:var(--faint);line-height:1.4}
+.scn-sum b.g,.scn-band b.g{color:var(--income)} .scn-sum b.a,.scn-band b.a{color:var(--warn)} .scn-sum b.r,.scn-band b.r{color:var(--danger)}
+.scn-dots{display:flex;gap:12px;align-items:center} .scn-dot{display:inline-flex;align-items:center;gap:6px} .scn-dot i{width:10px;height:10px;border-radius:50%;display:block}
+.scn-dot.g i{background:var(--income)} .scn-dot.a i{background:var(--warn)} .scn-dot.r i{background:var(--danger)}
+.scn-sum-note{margin:10px 0 0;font-size:12.5px;color:var(--muted);line-height:1.5}
+.scn-band{margin-top:18px} .scn-band h3{margin:0 0 12px;font-size:16px} .scn-band-grid{grid-template-columns:repeat(4,minmax(0,1fr))} .scn-band .scn-scale{margin-top:14px}
+.scn-band-score strong{font-size:13px;color:var(--text)}
+@media (max-width:760px){ .scn-sum-grid,.scn-band-grid{grid-template-columns:repeat(2,minmax(0,1fr))} .scn-sum-grid b,.scn-band-grid b{font-size:19px} }

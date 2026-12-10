@@ -218,7 +218,27 @@
     return Object.keys(out.annual).length || Object.keys(out.ttm).length ? out : null;
   }
 
-  const api = { analyze, verdictFor, parseFundamentals, cagr, WEIGHTS, GROUPS, MIN_RATIOS };
+  /* Couleur de la pastille d'une note dans le portefeuille : vert à partir de 7, jaune de 5 à 6,9, rouge en dessous de 5. */
+  const tone = (score) => (score === null || score === undefined ? null : score >= 7 ? 'g' : score >= 5 ? 'a' : 'r');
+
+  /* Synthèse d'un ensemble de positions. rows : [{ name, score (ou null si non noté), value (valeur de la position dans la devise de base, ou null) }].
+     - note moyenne pondérée = Σ(note × valeur) ÷ Σ(valeurs) des positions NOTÉES et valorisées ; les autres sont exclues et listées ;
+     - note moyenne simple = moyenne des notes, sans pondération ;
+     - répartition selon `tone` (vert ≥ 7, jaune 5 à 6,9, rouge < 5). */
+  function portfolioStats(rows) {
+    rows = (rows || []).filter(Boolean);
+    const rated = rows.filter((r) => num(r.score) !== null), weighted = rated.filter((r) => num(r.value) !== null && r.value > 0);
+    const wsum = weighted.reduce((s, r) => s + r.value, 0);
+    const counts = { g: 0, a: 0, r: 0 }; rated.forEach((r) => { counts[tone(r.score)]++; });
+    return {
+      total: rows.length, rated: rated.length,
+      simple: rated.length ? r1(rated.reduce((s, r) => s + r.score, 0) / rated.length) : null,
+      weighted: wsum > 0 ? r1(weighted.reduce((s, r) => s + r.score * r.value, 0) / wsum) : null, weightedN: weighted.length,
+      counts, unrated: rows.filter((r) => num(r.score) === null).map((r) => r.name), unweighted: rated.filter((r) => !(num(r.value) !== null && r.value > 0)).map((r) => r.name)
+    };
+  }
+
+  const api = { analyze, verdictFor, parseFundamentals, cagr, tone, portfolioStats, WEIGHTS, GROUPS, MIN_RATIOS };
   root.Scanner = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof self !== 'undefined' ? self : this);

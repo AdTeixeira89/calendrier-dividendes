@@ -191,6 +191,8 @@ function portfolioColumns(nextMap, wMap, names) {
     { key: 'invested', label: 'Investi', essential: true, align: 'r', sort: (h) => Engine.invested(h), html: (h) => Engine.invested(h) == null ? '—' : fmtMoney(Engine.invested(h), Engine.costCur(h)) },
     { key: 'price', label: 'Cours', align: 'r', sort: (h) => h.price, html: (h) => h.price > 0 ? '<span title="' + esc(h.priceAt ? 'Cours du ' + fmtDate(h.priceAt.slice(0, 10)) : '') + '">' + fmtMoney(h.price, h.currency) + '</span>' : '—' },
     { key: 'value', label: 'Valeur', essential: true, align: 'r', sort: (h) => { const v = Engine.value(h); return v === null ? null : convert(v, h.currency); }, html: (h) => cur(h, Engine.value(h)) },
+    // Note de prix /10 du Scanner (scannerui.js) : pastille verte ≥ 7, jaune 5 à 6,9, rouge < 5 ; « — » + bouton Analyser si l'actif n'a pas encore été analysé
+    { key: 'score', label: 'Note /10', essential: true, align: 'r', sort: (h) => { const r = scanHoldingScore(h); return r ? r.score : null; }, html: (h) => scanCellHtml(h) },
     { key: 'weight', label: 'Poids', align: 'r', sort: (h) => (wMap[h.id] === undefined ? null : wMap[h.id]), html: (h) => wMap[h.id] > 0 ? fmtPct(wMap[h.id], 1) : '—' },
     { key: 'gain', label: '+/- value', align: 'r', sort: (h) => gainOf(h), html: (h) => { const g = gainOf(h); return g === null ? '—' : '<span class="' + (g >= 0 ? 'pos' : 'neg') + '">' + (g >= 0 ? '+' : '') + fmtMoney(g, baseCur()) + '</span>'; } },
     { key: 'fx', label: 'Change', essential: true, align: 'r', sort: (h) => { const pf = (h.currency || 'EUR') === 'EUR' ? null : Fxp.positionFx(state, h, fxCtx()); return pf && pf.ok ? pf.fxGain : null; }, html: (h) => fxCell(h) },
@@ -297,6 +299,9 @@ function renderPortfolio(host) {
   if (view.port.tab === 'ops') return renderOperations(host);
   if (view.port.tab === 'closed') return renderClosed(host);
   if (!state.holdings.length && !(state.archive || []).length && !state.transactions.length) { host.innerHTML = pageHead('Mon portefeuille', 'Vos actifs, quantités et prix de revient') + emptyPortfolio(); wireDo(host); return; }
+  scanMemoClear();
+  // une seule fois : la colonne « Note /10 » est ajoutée aux colonnes déjà choisies par l'utilisateur (elle reste masquable ensuite)
+  if (!state.settings.scoreColAdded) { const pf = (state.settings.columns || {}).portfolio; if (Array.isArray(pf) && pf.indexOf('score') < 0) pf.splice(Math.max(0, pf.indexOf('value')) + 1, 0, 'score'); state.settings.scoreColAdded = true; saveState(); }
   const nextMap = nextByHolding();
   const perfAll = Engine.performance(state, convert, visibleIds()), wMap = {}; perfAll.rows.forEach((r) => { if (r.weight !== null) wMap[r.id] = r.weight; });
   const cols = portfolioColumns(nextMap, wMap, false), colsU = portfolioColumns(nextMap, wMap, true);
@@ -312,24 +317,24 @@ function renderPortfolio(host) {
   const all = filteredHoldings(), SECS = [['unknown', 'À classer', 'Type non identifié : choisissez Action ou ETF dans la colonne « Classer en » (enregistré, jamais écrasé par un import). Cette colonne disparaît une fois l\'actif classé.'], ['etf', 'ETF', ''], ['stock', 'Actions', '']];
   const cfgs = SECS.map((s) => {
     const rows = all.filter((h) => Engine.category(h) === s[0]);
-    return { key: s[0], title: s[1], note: s[2], rows, cfg: { id: 'portfolio-' + s[0], prefId: 'portfolio', forceKeys: s[0] === 'unknown' ? ['category'] : [], columns: s[0] === 'unknown' ? colsU : cols, rows, getId: (h) => h.id, selectable: true, sortKey: 'asset', pageSize: 100, deleteLabel: 'Supprimer la sélection',
+    return { key: s[0], title: s[1], note: s[2], rows, cfg: { id: 'portfolio-' + s[0], prefId: 'portfolio', forceKeys: s[0] === 'unknown' ? ['category'] : [], columns: s[0] === 'unknown' ? colsU : cols, rows, getId: (h) => h.id, selectable: true, sortKey: 'asset', pageSize: 100, deleteLabel: 'Supprimer la sélection', onAction: (act, id) => scanTableAction(act, id),
       onOpen: (id) => openHoldingModal(id), onBulkDelete: (ids) => confirmDeleteHoldings(ids), onSelection: () => drawSelPerf(host), footer,
       empty: '<div class="card empty"><h3>' + (s[0] === 'etf' ? 'Aucun ETF détenu' : 'Aucune action détenue') + '</h3><p>' + (state.holdings.length ? 'Aucun actif de cette catégorie pour les filtres actuels.' : '') + '</p></div>' } };
   }).filter((x) => x.key !== 'unknown' || x.rows.length);
   const secH = (x) => { const pv = Engine.portfolioValue({ holdings: x.rows }, convert, null); return '<section class="port-sec"><div class="port-sec-h"><h2>' + esc(x.title) + '</h2><span class="muted">' + x.rows.length + ' position(s)' + (pv.count ? ' · ' + money(pv.total, 0) : '') + '</span></div>' + (x.note ? '<div class="notice info" style="margin-bottom:8px">' + esc(x.note) + '</div>' : '') + '<div id="tblHost-' + x.key + '"></div></section>'; };
   host.innerHTML = pageHead('Mon portefeuille', state.holdings.length + ' actif(s) · ' + esc(marketLine()),
     '<button class="btn" type="button" data-do="export-csv">' + icon('download') + 'Exporter</button><button class="btn" type="button" data-do="import">' + icon('upload') + 'Importer</button><button class="btn primary" type="button" data-do="add">' + icon('plus') + 'Ajouter un actif</button>') +
-    diagBannerHtml() + portfolioSummaryHtml(perfAll) +
+    diagBannerHtml() + portfolioSummaryHtml(perfAll) + scanSummaryHtml() +
     '<div class="toolbar">' + portTabsHtml() + '<input type="search" id="pq" placeholder="Rechercher un actif, un ticker, un ISIN…" value="' + esc(view.port.q) + '">' +
     '<select id="pt" aria-label="Type"><option value="all">Tous les types</option>' + Object.keys(Engine.TYPES).map((k) => '<option value="' + k + '" ' + (view.port.type === k ? 'selected' : '') + '>' + Engine.TYPES[k] + '</option>').join('') + '</select>' +
     '<select id="pd" aria-label="Dividendes"><option value="all">Tous les actifs</option><option value="payer">Versent un dividende</option><option value="none">Sans dividende / capitalisants</option><option value="missing">Données manquantes</option></select>' +
-    '<span class="grow"></span>' + Tbl.menuHtml(cfgs[cfgs.length - 1].cfg) + '</div><div id="selPerf"></div>' + cfgs.map(secH).join('');
+    '<span class="grow"></span>' + Tbl.menuHtml(cfgs[cfgs.length - 1].cfg) + '</div><div id="selPerf"></div>' + cfgs.map(secH).join('') + scanBandHtml();
   $('#pd', host).value = view.port.div;
   const draw = () => { const a2 = filteredHoldings(); cfgs.forEach((x) => { x.cfg.rows = a2.filter((h) => Engine.category(h) === x.key); Tbl.render($('#tblHost-' + x.key), x.cfg); }); Tbl.inst['portfolio'] = Tbl.inst[cfgs[cfgs.length - 1].cfg.id]; };
   let t; $('#pq', host).oninput = (e) => { view.port.q = e.target.value; clearTimeout(t); t = setTimeout(draw, 160); };
   $('#pt', host).onchange = (e) => { view.port.type = e.target.value; draw(); };
   $('#pd', host).onchange = (e) => { view.port.div = e.target.value; draw(); };
-  wirePortTabs(host); draw(); wireDo(host); drawSelPerf(host);
+  wirePortTabs(host); draw(); wireDo(host); drawSelPerf(host); wireScanSummary(host);
   // catégorie choisie à la main : enregistrée (typeLocked) et protégée des imports et des actualisations
   host.onchange = (e) => {
     const sel = e.target.closest && e.target.closest('[data-cat]'); if (!sel) return;

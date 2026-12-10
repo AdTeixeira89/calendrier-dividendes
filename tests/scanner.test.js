@@ -87,4 +87,12 @@ const near = (x, y, e, msg) => assert.ok(Math.abs(x - y) <= (e || 1e-6), (msg ||
   assert.deepStrictEqual(f.annual.NetIncome, [{ d: '2024-12-31', v: 4 }, { d: '2025-12-31', v: 5 }]); assert.deepStrictEqual(f.ttm.FreeCashFlow, [{ d: '2026-03-31', v: 7 }]); assert.strictEqual(f.currency, 'USD'); assert.ok(!f.annual.EBITDA);
   assert.strictEqual(S.parseFundamentals({ timeseries: { result: [] } }), null); assert.strictEqual(S.parseFundamentals({}), null);
 }
+{ // synthèse du portefeuille : pondérée par la valeur, simple, répartition, actifs exclus signalés
+  const st = S.portfolioStats([{ name: 'A', score: 8, value: 1000 }, { name: 'B', score: 4, value: 3000 }, { name: 'C', score: 6, value: 1000 }, { name: 'D', score: null, value: 5000 }, { name: 'E', score: 9, value: null }]);
+  assert.strictEqual(st.total, 5); assert.strictEqual(st.rated, 4);
+  near(st.weighted, Math.round((8 * 1000 + 4 * 3000 + 6 * 1000) / 5000 * 10) / 10, 1e-9, 'pondérée = Σ(note × valeur) ÷ Σ valeurs des actifs notés et valorisés'); assert.strictEqual(st.weightedN, 3);
+  near(st.simple, Math.round((8 + 4 + 6 + 9) / 4 * 10) / 10, 1e-9, 'simple'); assert.deepStrictEqual(st.counts, { g: 2, a: 1, r: 1 }); assert.deepStrictEqual(st.unrated, ['D']); assert.deepStrictEqual(st.unweighted, ['E']);
+  const none = S.portfolioStats([{ name: 'X', score: null, value: 10 }]); assert.strictEqual(none.weighted, null); assert.strictEqual(none.simple, null); assert.strictEqual(S.portfolioStats([]).total, 0);
+  [[7, 'g'], [6.9, 'a'], [5, 'a'], [4.9, 'r'], [0, 'r'], [10, 'g']].forEach(([x, t]) => assert.strictEqual(S.tone(x), t, x + ' → ' + t)); assert.strictEqual(S.tone(null), null);
+}
 console.log('ok   scanner : 15 ratios et seuils, note pondérée, TTM, devises (CHF/USD), banques, données manquantes (n/d), verdicts, lecture Yahoo');

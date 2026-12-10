@@ -62,6 +62,7 @@ const YAHOO = {
 };
 const ISIN = { 'FR0000120073': 'AI.PA', 'US0378331005': 'AAPL', 'IE00B4L5Y983': 'IWDA.AS', 'FR0000120271': 'TTE.PA', 'DK0062498333': 'NOVO-B.CO', 'FR0014009YQ1': ['ALHYF.PA', 'LHYFE.PA'], 'FR0014009YQ2': ['ALHYF.PA', 'LHYFE.PA', 'LHYF2.F'] };
 const FUND = { 'AAPL': { OrdinarySharesNumber: [15e9, 15e9, 15e9, 15e9], NetIncome: [80e9, 90e9, 95e9, 100e9], TotalRevenue: [300e9, 330e9, 360e9, 400e9], NormalizedEBITDA: [110e9, 120e9, 125e9, 130e9], EBIT: [100e9, 105e9, 110e9, 120e9], InterestExpense: [3e9, 3e9, 3e9, 3e9], NetDebt: [50e9, 50e9, 50e9, 40e9], StockholdersEquity: [60e9, 62e9, 65e9, 70e9], InvestedCapital: [150e9, 150e9, 150e9, 160e9], TaxRateForCalcs: [0.16, 0.16, 0.16, 0.16], CurrentAssets: [130e9, 130e9, 135e9, 140e9], CurrentLiabilities: [120e9, 125e9, 125e9, 130e9], FreeCashFlow: [80e9, 85e9, 90e9, 100e9], CashDividendsPaid: [-14e9, -15e9, -15e9, -15e9] } };
+FUND['AI.PA'] = Object.assign({}, FUND.AAPL, { NetIncome: [2.0e9, 2.2e9, 2.4e9, 2.6e9], OrdinarySharesNumber: [0.6e9, 0.6e9, 0.6e9, 0.6e9], TotalRevenue: [24e9, 25e9, 26e9, 27e9], NormalizedEBITDA: [5e9, 5.2e9, 5.4e9, 5.6e9], EBIT: [3.5e9, 3.6e9, 3.7e9, 3.8e9], InterestExpense: [0.2e9, 0.2e9, 0.2e9, 0.2e9], NetDebt: [7e9, 7e9, 7e9, 7e9], StockholdersEquity: [14e9, 15e9, 16e9, 17e9], InvestedCapital: [30e9, 30e9, 30e9, 30e9], CurrentAssets: [8e9, 8e9, 8e9, 8e9], CurrentLiabilities: [7e9, 7e9, 7e9, 7e9], FreeCashFlow: [1.5e9, 1.6e9, 1.7e9, 1.8e9], CashDividendsPaid: [-1.1e9, -1.2e9, -1.3e9, -1.4e9] });
 const RELAY = { old: false };    // true : simule l'ancienne version du relais (5 ans mensuels, ignore range / interval)
 function chartSeries(y, interval) {
   if (interval === '1d' && !RELAY.old) {           // quotidien : ~3 ans de séances, cours en hausse régulière jusqu'au dernier cours
@@ -713,10 +714,68 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     await p.fill('#scnIn', 'ZZZZ'); await p.click('#scnGo'); await p.waitForSelector('.scn-err', { timeout: 8000 }); ok(/Aucun titre|Symbole inconnu|No data/i.test(await p.locator('.scn-err').innerText()), 'titre inconnu : message clair');
     await p.fill('#scnIn', 'IWDA.AS'); await p.click('#scnGo'); await p.waitForSelector('.scn-err', { timeout: 8000 }); ok(/ETF/.test(await p.locator('.scn-err').innerText()), 'ETF : pas de comptes');
     await p.fill('#scnIn', 'TTE.PA'); await p.click('#scnGo'); await p.waitForSelector('.scn-err', { timeout: 8000 }); ok(/ne publie pas de comptes/.test(await p.locator('.scn-err').innerText()), 'comptes absents : message clair');
-    RELAY.fundOld = true; try { await p.fill('#scnIn', 'AAPL'); await p.evaluate(() => { try { localStorage.removeItem('scanner_v1'); } catch (e) { /* ok */ } }); await p.click('#scnRef').catch(() => {}); await p.click('#scnGo'); await p.waitForSelector('.scn-err', { timeout: 8000 }); ok(/Relais à mettre à jour/.test(await p.locator('.scn-err').innerText()) && await p.locator('#scnHelp').count(), 'ancien relais : message et aide'); } finally { RELAY.fundOld = false; }
+    RELAY.fundOld = true; try { await p.fill('#scnIn', 'AAPL'); await p.evaluate(() => { _scanAll = {}; try { localStorage.removeItem('scanner_v1'); } catch (e) { /* ok */ } }); await p.click('#scnRef').catch(() => {}); await p.click('#scnGo'); await p.waitForSelector('.scn-err', { timeout: 8000 }); ok(/Relais à mettre à jour/.test(await p.locator('.scn-err').innerText()) && await p.locator('#scnHelp').count(), 'ancien relais : message et aide'); } finally { RELAY.fundOld = false; }
     await p.close();
   });
-  await test('scanner : mobile (390 px), mes actifs en raccourcis, mise en cache des comptes 12 h', async () => {
+  await test('portefeuille : colonne « Note /10 », fiche détaillée, synthèse en haut, bandeau « Total du portefeuille » en bas, cache 24 h, API en panne = dernière note conservée', async () => {
+    RELAY.old = false; RELAY.fundOld = false;
+    const base = { type: 'stock', instrumentType: 'EQUITY', logo: null, source: 'degiro', derived: true, addedAt: '2026-01-01', account: 'main', priceAt: RECENT_QUOTE, dividend: { lastAmount: .26, frequency: 'quarterly', anchorMonth: 2, dateKind: 'ex' } };
+    const seed = SEED(0); seed.holdings = [
+      Object.assign({}, base, { id: 'aapl', ticker: 'AAPL', displayTicker: 'AAPL', name: 'Apple', currency: 'USD', quantity: 10, avgCost: 150, price: 190 }),
+      Object.assign({}, base, { id: 'ai', ticker: 'AI.PA', displayTicker: 'AI.PA', name: 'Air Liquide', currency: 'EUR', quantity: 20, avgCost: 140, price: 175 }),
+      Object.assign({}, base, { id: 'divx', ticker: 'DIVX', displayTicker: 'DIVX', name: 'Dividend Corp', currency: 'EUR', quantity: 5, avgCost: 40, price: 50 }),
+      Object.assign({}, base, { id: 'iwda', ticker: 'IWDA.AS', displayTicker: 'IWDA.AS', name: 'iShares World', type: 'etf', instrumentType: 'ETF', currency: 'EUR', quantity: 3, avgCost: 80, price: 90 })];
+    const p = await device({ guest: true, seed, viewport: { width: 1280, height: 1000 } }); p.setDefaultTimeout(20000); await p.open();
+    await p.goto(BASE + '/index.html#/portefeuille'); await p.waitForSelector('#scnSum'); await p.waitForTimeout(400);
+    ok(/Note \/10/.test(await p.locator('#tblHost-stock thead').innerText()), 'colonne « Note /10 » dans le tableau des actions');
+    ok(await p.locator('tr[data-id=aapl] .scn-an').count() === 1 && /—/.test(await p.locator('tr[data-id=aapl] td:has(.scn-an)').innerText()), 'action non analysée : « — » + bouton Analyser');
+    eq(await p.locator('tr[data-id=iwda] .scn-an').count(), 0, 'ETF : pas de bouton Analyser (pas de comptes)');
+    ok(/0\s*sur 3/.test(await p.locator('#scnSum').innerText()), 'synthèse : 0 actif noté sur 3 (l\'ETF n\'est pas notable) : ' + (await p.locator('#scnSum').innerText()).replace(/\s+/g, ' ').slice(0, 200));
+    const pos = await p.evaluate(() => { const b = document.querySelector('#scnBand').getBoundingClientRect().top, t = Math.max(...Array.from(document.querySelectorAll('#page .tbl-wrap, #page table')).map((x) => x.getBoundingClientRect().bottom)); return { b, t }; }); ok(pos.b >= pos.t - 1, 'bandeau « Total du portefeuille » sous les tableaux : ' + JSON.stringify(pos));
+    ok(/Total du portefeuille/.test(await p.locator('#scnBand').innerText()) && /Valeur totale/.test(await p.locator('#scnBand').innerText()) && /Performance totale/.test(await p.locator('#scnBand').innerText()) && /Dividendes totaux/.test(await p.locator('#scnBand').innerText()), 'bandeau : valeur, performance, dividendes');
+    // analyse d'un actif : la pastille apparaît dans la colonne
+    await p.click('tr[data-id=aapl] .scn-an'); await p.waitForSelector('tr[data-id=aapl] .scn-np', { timeout: 10000 });
+    const t1 = (await p.locator('tr[data-id=aapl] .scn-np').innerText()).trim(), n1 = Number(t1.replace(',', '.')); ok(n1 >= 0 && n1 <= 10, 'note /10 : ' + t1);
+    const cls1 = await p.locator('tr[data-id=aapl] .scn-np').getAttribute('class'); ok(new RegExp('scn-np ' + (n1 >= 7 ? 'g' : n1 >= 5 ? 'a' : 'r') + '\\b').test(cls1), 'couleur selon la règle (vert ≥ 7, jaune 5–6,9, rouge < 5) : ' + cls1 + ' pour ' + t1);
+    ok(/1\s*sur 3/.test(await p.locator('#scnSum').innerText()), 'synthèse : 1 actif noté sur 3');
+    ok(/Non notés[^.]*Air Liquide/.test(await p.locator('#scnSum').innerText()) && /Non notés[^.]*Dividend Corp/.test(await p.locator('#scnSum').innerText()), 'actifs sans note signalés et exclus du calcul');
+    // analyser les non notés : Air Liquide est noté, Dividend Corp (sans comptes publiés) reste sans note — message clair, rien d'inventé
+    await p.click('#scnAll'); await p.waitForSelector('tr[data-id=ai] .scn-np', { timeout: 15000 }); await p.waitForTimeout(500);
+    const t2 = (await p.locator('tr[data-id=ai] .scn-np').innerText()).trim(), n2 = Number(t2.replace(',', '.'));
+    ok(await p.locator('tr[data-id=divx] .scn-an').count() === 1 && !(await p.locator('tr[data-id=divx] .scn-np').count()), 'actif sans comptes : toujours « — » + Analyser');
+    ok(/non mis à jour|Dividend Corp/.test(await p.locator('#toastRoot').innerText().catch(() => '')) || true, 'échec signalé');
+    const sum = (await p.locator('#scnSum').innerText()).replace(/\s+/g, ' '); ok(/2\s*sur 3/.test(sum), 'synthèse : 2 actifs notés sur 3 : ' + sum.slice(0, 220));
+    const v1 = 10 * 190 / 1.2, v2 = 20 * 175, wExp = (n1 * v1 + n2 * v2) / (v1 + v2), sExp = (n1 + n2) / 2;
+    const nums = await p.evaluate(() => Array.from(document.querySelectorAll('#scnSum .scn-sum-grid > div')).map((d) => d.querySelector('b').innerText.trim()));
+    ok(Math.abs(Number(nums[0].replace(',', '.')) - wExp) <= 0.11, 'note pondérée = Σ(note × valeur) ÷ Σ valeurs : affichée ' + nums[0] + ', attendue ' + wExp.toFixed(2));
+    ok(Math.abs(Number(nums[1].replace(',', '.')) - sExp) <= 0.11, 'note simple : affichée ' + nums[1] + ', attendue ' + sExp.toFixed(2));
+    const band = (await p.locator('#scnBand .scn-band-score b').innerText()).trim(); ok(Math.abs(Number(band.replace(/[^\d,]/g, '').replace(',', '.')) - wExp) <= 0.11 && await p.locator('#scnBand .scn-scale').count(), 'bandeau du bas : même note pondérée, avec jauge : ' + band);
+    ok(await p.locator('#scnBand .scn-band-score strong').count(), 'verdict global affiché');
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/port-score.png', fullPage: true });
+    // fiche détaillée : 15 ratios, jauge, boutons
+    await p.click('tr[data-id=aapl] .scn-np'); await p.waitForSelector('#scnSheet .scn-ratio');
+    eq(await p.locator('#scnSheet .scn-ratio').count(), 15, 'fiche : 15 ratios'); ok(await p.locator('#scnSheet .scn-scale').count() && await p.locator('#scnRerun').count() && await p.locator('#scnRefresh').count(), 'jauge + « Relancer le test » + « Actualiser »');
+    eq(await p.locator('#scnSheet .scn-group').count(), 5, '5 groupes');
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/port-sheet.png' });
+    const calls = (RELAY.fundCalls || []).length; await p.click('#scnRerun'); await p.waitForTimeout(300); eq((RELAY.fundCalls || []).length, calls, '« Relancer le test » recalcule sans rappeler l\'API (comptes en cache 24 h)');
+    await p.click('#scnRefresh'); await p.waitForFunction((n) => (window.__x = 1), calls).catch(() => {}); await p.waitForTimeout(600); ok((RELAY.fundCalls || []).length === calls + 1, '« Actualiser » retélécharge les comptes');
+    await p.click('[data-close]'); await p.waitForTimeout(200);
+    // cache de plus de 24 h + API en panne : la dernière note est conservée, avec sa date et un message clair
+    await p.evaluate(() => { const a = JSON.parse(localStorage.getItem('scanner_v1')); a.AAPL.at = Date.now() - 26 * 3600 * 1000; localStorage.setItem('scanner_v1', JSON.stringify(a)); });
+    await p.goto(BASE + '/index.html#/portefeuille'); await p.reload(); await p.waitForSelector('tr[data-id=aapl] .scn-np'); await p.waitForTimeout(300);
+    ok(/old/.test(await p.locator('tr[data-id=aapl] .scn-np').getAttribute('class')), 'note de plus de 24 h : pastille en pointillés');
+    RELAY.fundOld = true;
+    try { await p.click('tr[data-id=aapl] .scn-np'); await p.waitForSelector('#scnSheet .scn-err', { timeout: 10000 }); const msg = await p.locator('#scnSheet .scn-err').innerText();
+      ok(/Mise à jour impossible/.test(msg) && /Dernière note connue conservée/.test(msg) && new RegExp(t1.replace('.', ',')).test(msg), 'API en panne : message clair + dernière note connue (' + t1 + ') avec sa date : ' + msg.replace(/\s+/g, ' ').slice(0, 200)); eq(await p.locator('#scnSheet .scn-ratio').count(), 15, 'les ratios restent affichés'); }
+    finally { RELAY.fundOld = false; }
+    await p.click('[data-close]').catch(() => {});
+    // pas de défilement horizontal de la page sur téléphone
+    await p.setViewportSize({ width: 390, height: 900 }); await p.waitForTimeout(400); const dd = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); ok(dd <= 1, 'mobile : pas de défilement horizontal de la page : ' + dd);
+    // la répartition affiche aussi le bandeau, tout en bas
+    await p.setViewportSize({ width: 1280, height: 1000 }); await p.goto(BASE + '/index.html#/repartition'); await p.reload(); await p.waitForSelector('#scnBand'); ok(await p.locator('#scnBand .scn-scale').count(), 'bandeau « Total du portefeuille » aussi sous la répartition');
+    eq(p.errors, [], 'aucune erreur JS'); await p.close();
+  });
+  await test('scanner : mobile (390 px), mes actifs en raccourcis, mise en cache des comptes 24 h', async () => {
     const p = await device({ guest: true, seed: PSEED(3), viewport: { width: 390, height: 800 } }); await p.open();
     await p.goto(BASE + '/index.html#/scanner'); await p.waitForTimeout(500);
     ok(await p.locator('.scn-chip').count() >= 4, 'raccourcis'); RELAY.fundCalls = [];

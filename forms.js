@@ -62,7 +62,7 @@ function openHoldingModal(id) {
     fld('Ce mois correspond à…', '<select id="hKind">' + opt('pay', 'la date de paiement', (dv.dateKind || 'pay') === 'pay') + opt('ex', 'la date de détachement', dv.dateKind === 'ex') + '</select>', 'Les données de marché donnent le détachement ; le paiement est estimé (détachement + délai habituel).', 'hKind') + '</div>' +
     '<div class="row2">' + fld('Jour de paiement (facultatif)', '<select id="hDay"><option value="">Inconnu</option>' + Array.from({ length: 31 }, (_, i) => opt(i + 1, i + 1, Number(dv.payDay) === i + 1)).join('') + '</select>', '', 'hDay') +
     fld('Retenue à la source (%)', '<input type="number" id="hTax" min="0" max="100" step="any" inputmode="decimal" value="' + esc(dv.taxRate === null || dv.taxRate === undefined ? '' : dv.taxRate) + '" placeholder="facultatif">', 'Permet d\'estimer le net.', 'hTax') + '</div></div></div>' +
-    '<div class="modal-actions"><div class="btn-row">' + (ex ? '<button class="btn" type="button" id="hAnalyze">Analyser les dividendes</button>' : '') + (ex ? '<button class="btn danger" type="button" id="hDel">' + icon('trash') + 'Supprimer</button>' : '') + (ex ? '<button class="btn" type="button" id="hBuys">Achats…</button>' : '') + (ex && Number(ex.quantity) > 0 ? '<button class="btn" type="button" id="hSell">Vendre / clôturer…</button>' : '') + '</div><div class="btn-row"><button class="btn" type="button" data-close>Annuler</button><button class="btn primary" type="button" id="hSave">Enregistrer</button></div></div>', { wide: true });
+    '<div class="modal-actions"><div class="btn-row">' + (ex ? '<button class="btn" type="button" id="hAnalyze">Analyser les dividendes</button>' : '') + (ex && Engine.category(ex) !== 'etf' ? '<button class="btn" type="button" id="hScan">Note de prix /10</button>' : '') + (ex ? '<button class="btn danger" type="button" id="hDel">' + icon('trash') + 'Supprimer</button>' : '') + (ex ? '<button class="btn" type="button" id="hBuys">Achats…</button>' : '') + (ex && Number(ex.quantity) > 0 ? '<button class="btn" type="button" id="hSell">Vendre / clôturer…</button>' : '') + '</div><div class="btn-row"><button class="btn" type="button" data-close>Annuler</button><button class="btn primary" type="button" id="hSave">Enregistrer</button></div></div>', { wide: true });
   const sync = () => {
     const acc = $('#hType', m).value === 'etf_acc', none = $('#hPays', m).value === '0';
     $('#hDivBox', m).classList.toggle('hide', false);
@@ -80,6 +80,7 @@ function openHoldingModal(id) {
     else if (state.settings.relayUrl) { box.innerHTML = '<button type="button" class="btn sm ghost" id="hSymMore">Voir les autres cotations de cet ISIN (ex. en euros)</button>'; $('#hSymMore', m).onclick = () => showSymbolSuggestions(box, ex.isin || ex.ticker, ex.name, pick); }
   }
   if (ex) $('#hDel', m).onclick = () => { closeModal(); confirmDeleteHoldings([ex.id]); };
+  if (ex && $('#hScan', m)) $('#hScan', m).onclick = () => { closeModal(); openScanSheet(ex.id); };
   if (ex && $('#hAnalyze', m)) $('#hAnalyze', m).onclick = () => { closeModal(); runDividendAnalysis({ ids: new Set([ex.id]) }); };
   if (ex && $('#hBuys', m)) $('#hBuys', m).onclick = () => { closeModal(); openBuysModal(ex.id); };
   if (ex && $('#hSell', m)) $('#hSell', m).onclick = () => { closeModal(); openSellModal(ex.id); };
