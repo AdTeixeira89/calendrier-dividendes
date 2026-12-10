@@ -368,6 +368,17 @@
     };
     return hit(state.holdings, 'holding') || hit(state.archive, 'archive');
   }
+  /* Tous les identifiants de l'application qui désignent le MÊME actif (détenu ET clôturé) : l'historique d'une copie ne doit jamais être ignoré
+     (sinon une vente déjà enregistrée sur la fiche clôturée serait ajoutée une seconde fois). */
+  function sameInstrumentIds(state, key, name, account) {
+    const nn = norm(name), isIsin = !isNameKey(key), ids = new Set();
+    (state.holdings || []).concat(state.archive || []).forEach((x) => {
+      if (account && x.account !== account) return;
+      const xi = holdingIsin(x);
+      if ((isIsin && canon(state.isinAlias, xi) === key) || (nn && norm(x.name) === nn && (!isIsin || !xi || canon(state.isinAlias, xi) === key))) ids.add(x.id);
+    });
+    return ids;
+  }
   const priceClose = (a, b) => Math.abs(a - b) <= Math.max(1e-4, Math.abs(b) * 1e-4);
   const qtyEq = (a, b) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b));
   /* MARGE D'ERREUR des contrôles (réglable : Paramètres) : sous ces écarts, une position est considérée cohérente. Elle ne change AUCUN calcul (quantité, PRU, résultat) : seulement ce qui est signalé comme anomalie.
@@ -438,11 +449,15 @@
       const list = groups[key], last = list.slice().sort(orderKey).pop();
       const name = (list.find((o) => o.name) || {}).name || '';
       const found = findExisting(st2, key, name, account), refObj = found ? found.ref : null;
-      const existing = refObj ? txs.filter((t) => t.holdingId === refObj.id && (t.type === 'buy' || t.type === 'sell')) : [];
+      const sameIds = refObj ? sameInstrumentIds(st2, key, name, account) : new Set();
+      if (refObj) sameIds.add(refObj.id);
+      const existing = refObj ? txs.filter((t) => sameIds.has(t.holdingId) && (t.type === 'buy' || t.type === 'sell')) : [];
+      const byOrder = new Set(existing.filter((t) => t.orderId).map((t) => t.type + '|' + t.orderId));   // même ordre DEGIRO déjà enregistré (ancien identifiant d'import, autre version)
       const used = new Set(), skipPair = new Set(), pairExt = new Set(existing.filter((t) => t.splitPair && t.extId).map((t) => t.extId));
       const dupOps = [], newOps = [];
       list.forEach((o) => {
         if (byExt.has(o.extId)) { dupOps.push(o); if (pairExt.has(o.extId)) skipPair.add(o); return; }
+        if (o.orderId && list.filter((x) => x.orderId === o.orderId).length === 1 && byOrder.has(o.type + '|' + o.orderId)) { dupOps.push(o); return; }
         // même opération déjà saisie autrement (autre source) : comparaison un pour un, jamais « même jour = doublon »
         const j = existing.findIndex((t, idx) => !used.has(idx) && t.date === o.date && t.type === o.type && Math.abs(Number(t.qty) - o.qty) < EPS && priceClose(Number(t.price), o.price));
         if (j >= 0) { used.add(j); dupOps.push(o); if (existing[j].splitPair) skipPair.add(o); } else newOps.push(o);
@@ -473,6 +488,12 @@
         inst.recompute = !qtyOk || (led.pru != null && !(Math.abs((Number(h.avgCost) || 0) - led.pru) < 1e-4));
         if (inst.recompute) inst.update = { from: hq, to: led.qty, pruFrom: Number(h.avgCost) || null, pruTo: led.pru };
       } else if (!qtyOk) inst.divergence = { app: hq, file: led.qty, diff: r8(led.qty - hq) };
+      // Vente(s) du fichier qui soldent EXACTEMENT la quantité détenue (ou historique complet à 0) : clôture PROPOSÉE (case cochée, décochable), jamais silencieuse
+      if (hq > EPS && !inst.recompute) {
+        const net = newOps.reduce((x, o) => x + (o.type === 'buy' ? 1 : -1) * o.qty, 0), sold = newOps.filter((o) => o.type === 'sell').reduce((x, o) => x + o.qty, 0);
+        const closes = v.code === 'closed' || (v.code === 'negative' && qtyNear(hq + net, 0, state));
+        if (closes && sold > EPS) { inst.close = { app: hq, sold: r8(sold), last: led.last, incomplete: v.code === 'negative' }; inst.divergence = null; }
+      }
       const hAvg = Number(h.avgCost) > 0 ? Number(h.avgCost) : null, hCostCur = h.costCurrency || h.currency || 'EUR';
       if (hAvg == null && led.pru != null && qtyOk && !inst.recompute) inst.fill.avgCost = { value: led.pru, cur: inst.acctCur };
       if (!inst.recompute && hAvg != null && led.pru != null && hCostCur === inst.acctCur && qtyOk && !pruNear(hAvg, led.pru, state)) inst.pruDiff = { app: hAvg, file: led.pru, cur: inst.acctCur };
@@ -542,6 +563,21 @@
           currency: o.priceCur, amountAcct: o.amt, acctCur: o.acctCur, fxRate: o.fxRate == null ? undefined : o.fxRate, orderId: o.orderId || undefined, venue: o.venue || undefined, exchange: o.exchange || undefined, corp: o.zero ? true : undefined, warn: o.warn && o.warn.length ? o.warn : undefined, source: 'degiro', extId: o.extId });
         res.tx++;
       });
+      // clôture choisie : la vente importée solde la position (historique conservé, rien supprimé)
+      if (inst.status === 'holding' && inst.close && choices.close && choices.close[inst.key]) {
+        const h = inst.ref.ref, today = deps.today || new Date().toISOString().slice(0, 10), d2 = { uid, today };
+        if ((state.archive || []).some((x) => x.id === h.id)) state.holdings = state.holdings.filter((x) => x.id !== h.id);          // fiche clôturée déjà présente : on retire seulement la copie « détenue »
+        else {
+          const { entries } = entriesFor(state, h), l2 = run(entries);
+          const net2 = entries.reduce((x, e) => x + ((e.type === 'buy' || e.type === 'grant') ? 1 : -1) * e.qty, 0);        // le grand livre bloque la quantité à 0 quand elle serait négative : on la recalcule
+          if (l2.negative && Number(h.avgCost) > 0 && net2 < 0 && qtyNear(-net2, Number(h.quantity), state)) {   // achats antérieurs absents du CSV : ouverture « approximative » reprenant la quantité et le PRU saisis
+            const first = entries.slice().sort(orderKey)[0], d0 = h.addedAt ? String(h.addedAt).slice(0, 10) : '', date = d0 && d0 <= first.date ? d0 : first.date, c0 = h.costCurrency || h.currency || 'EUR';
+            state.transactions.push({ id: uid(), holdingId: h.id, date, time: '', type: 'buy', qty: r8(-net2), price: Number(h.avgCost), fees: 0, currency: c0, amountAcct: r2(-net2 * Number(h.avgCost)), acctCur: c0, source: 'manual', opening: true, approx: true, ticker: h.displayTicker || h.ticker, name: h.name || '', isin: h.isin || '' });
+          }
+          archiveKept(state, h.id, d2);
+        }
+        res.closed = (res.closed || 0) + 1;
+      }
     });
     // opérations sur titres validées pendant l'import
     (deps.corp || []).forEach((c) => { if (!state.corp.some((x) => x.isin === c.isin && x.date === c.date && x.kind === c.kind && x.ratio === c.ratio)) state.corp.push(Object.assign({ id: uid() }, c)); });

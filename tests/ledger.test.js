@@ -631,4 +631,37 @@ t('actions gratuites reçues (recordFreeShares) : quantité +, coût inchangé, 
   console.log('ok   position vendue revenue dans le portefeuille : détectée, remise en clôturée sans seconde vente, jamais de faux positif'); n++;
 })();
 
+/* ---------- vente importée qui solde une position déjà dans l'application ; doublons d'une autre source ---------- */
+(() => {
+  const HEAD2 = "Date,Heure,Produit,Code ISIN,Place boursière sectionnée,Lieu d'exécution,Quantité,Cours,,Montant devise locale,,Montant EUR,Taux de change,Frais conversion AutoFX,Frais de courtage et/ou de parties,Montant négocié EUR,ID Ordre";
+  const SELL = '22-10-2026,11:21,ACME SA,FR0000000001,EPA,XPAR,-20,"14,85",EUR,"297,00",EUR,"297,00",,,"-2,00","295,00",aaaaaaaa-0000-4000-8000-000000000001';
+  const csv = [HEAD2, SELL].join('\n');
+  const st0 = () => ({ holdings: [hold({ id: 'a', isin: 'FR0000000001', name: 'ACME SA', quantity: 20, avgCost: 13 })], archive: [], payments: [], transactions: [], accounts: [{ id: 'main', name: 'DEGIRO' }] });
+  // 1. historique incomplet (aucun achat dans le fichier ni dans l'application) : la vente de 20 solde les 20 détenus → clôture PROPOSÉE
+  let s = st0(), { pl } = run(s, csv); let a = inst(pl, 'FR0000000001');
+  assert.ok(a.close && a.close.app === 20 && a.close.sold === 20 && a.close.incomplete, 'clôture proposée'); assert.strictEqual(a.divergence, null);
+  assert.strictEqual(s.holdings.length, 1, 'sans choix : la position reste (rien de modifié sans accord)'); assert.strictEqual(s.transactions.length, 1);
+  s = st0(); const k = inst(L.plan(s, parse(csv).res.ops, { account: 'main' }), 'FR0000000001').key;
+  let r = run(s, csv, { close: { [k]: true } }).r;
+  assert.strictEqual(r.closed, 1); assert.strictEqual(s.holdings.length, 0, 'sortie du portefeuille'); assert.strictEqual(s.archive.length, 1, 'passée en clôturée');
+  const led = L.run(L.entriesFor(s, s.archive[0]).entries); assert.ok(!led.negative && Math.abs(led.qty) < 1e-9, 'historique cohérent (ouverture approximative reprenant quantité et PRU saisis)');
+  assert.strictEqual(s.transactions.filter((x) => x.type === 'sell').length, 1, 'UNE seule vente'); assert.ok(s.transactions.some((x) => x.opening && x.approx && x.qty === 20 && x.price === 13));
+  assert.strictEqual(L.reappeared(s).length, 0);
+  // réimport du même fichier : rien ne change, aucune seconde vente
+  const snap = JSON.stringify(s); run(s, csv, { close: { [k]: true } }); assert.strictEqual(JSON.stringify(s), snap, 'idempotent');
+  // 2. historique complet dans l'application (achat 20 enregistré) : la vente ramène à 0 → clôture proposée aussi
+  s = st0(); s.transactions.push({ id: 'b1', holdingId: 'a', date: '2026-01-05', type: 'buy', qty: 20, price: 13, fees: 0, currency: 'EUR', source: 'manual' });
+  a = inst(run(s, csv).pl, 'FR0000000001'); assert.ok(a.close && !a.close.incomplete, 'historique complet → clôture proposée');
+  // 3. la vente ne solde PAS la position (reste 5) : rien proposé
+  s = st0(); s.holdings[0].quantity = 25; a = inst(run(s, csv).pl, 'FR0000000001'); assert.ok(!a.close, 'quantité différente : jamais de clôture devinée');
+  // 4. doublon : vente déjà saisie à la main sur la fiche CLÔTURÉE (autre identifiant) → reconnue, pas de seconde vente
+  s = st0(); s.archive.push({ id: 'z', isin: 'FR0000000001', name: 'ACME SA', account: 'main' });
+  s.transactions.push({ id: 'm1', holdingId: 'z', date: '2026-10-22', type: 'sell', qty: 20, price: 14.85, fees: 2, currency: 'EUR', source: 'manual' });
+  const d = run(s, csv); a = inst(d.pl, 'FR0000000001'); assert.strictEqual(a.dupOps.length, 1, 'vente de la fiche clôturée reconnue'); assert.strictEqual(a.newOps.length, 0); assert.strictEqual(s.transactions.filter((x) => x.type === 'sell').length, 1);
+  // 5. doublon : même ordre DEGIRO déjà enregistré avec un autre identifiant d'import (ancienne version) → ignoré
+  s = st0(); s.transactions.push({ id: 'o1', holdingId: 'a', date: '2026-10-21', type: 'sell', qty: 20, price: 14.8, fees: 2, currency: 'EUR', source: 'degiro', extId: 'dg:ancien:1', orderId: 'aaaaaaaa-0000-4000-8000-000000000001' });
+  a = inst(run(s, csv).pl, 'FR0000000001'); assert.strictEqual(a.dupOps.length, 1, 'même ID d\'ordre = même opération'); assert.strictEqual(a.newOps.length, 0);
+  console.log('ok   vente importée qui solde une position : clôture proposée (jamais devinée), idempotence, doublons d\'une autre source reconnus'); n++;
+})();
+
 console.log('\n' + n + ' tests réussis');

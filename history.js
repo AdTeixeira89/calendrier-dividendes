@@ -223,18 +223,19 @@ function renderDegiroModal(rows, enc, fileName, hIdx, ctx) {
   $$('select', m).forEach((s) => { if (s.id !== 'dgH') s.addEventListener('change', () => refresh()); });
   $('#dgZero', m).addEventListener('change', () => refresh());
   $('#dgOps', m).checked = !state.transactions.length; $('#dgOps', m).addEventListener('change', () => refresh());
-  m.addEventListener('change', (e) => { if (e.target.matches('[data-inc],[data-align],#dgFill,#dgDiv')) drawDegiro(m, cur, true); });
+  m.addEventListener('change', (e) => { if (e.target.matches('[data-inc],[data-align],input[data-close],#dgFill,#dgDiv')) drawDegiro(m, cur, true); });
   refresh();
   $('#dgGo', m).onclick = () => confirmDegiro(m, cur);
 }
 
 function degiroChoices(m, pl) {
-  const off = {}, align = {};
+  const off = {}, align = {}, close = {};
   pl.instruments.forEach((i) => {
+    const cl = $('input[data-close="' + CSS.escape(i.key) + '"]', m); if (cl && cl.checked) close[i.key] = true;
     const inc = $('[data-inc="' + CSS.escape(i.key) + '"]', m); if (inc && !inc.checked) off[i.key] = true;
     const al = $('[data-align="' + CSS.escape(i.key) + '"]', m); if (al && al.checked) align[i.key] = true;
   });
-  return { off, align, fill: $('#dgFill', m).checked };
+  return { off, align, close, fill: $('#dgFill', m).checked };
 }
 
 /* Chiffres du récapitulatif, recalculés selon les cases cochées. */
@@ -246,14 +247,14 @@ function degiroTotals(cur, ch) {
   return {
     detected: res.ops.length, divGroups: (cur.divGroups || []).length, newTx: sum((i) => i.newOps.length), dups: pl.instruments.reduce((s, i) => s + i.dupOps.length, 0), corp: res.corp.length,
     newPos: inc.filter((i) => i.status === 'create' || i.status === 'reopen').length, kept: pl.instruments.filter((i) => i.status === 'holding').length,
-    aligned: inc.filter((i) => ch.align[i.key]).length, recomputed: inc.filter((i) => i.recompute).length, filled: ch.fill ? inc.filter((i) => i.status === 'holding' && (i.fill.avgCost || i.fill.isin || i.fill.name)).length : 0,
+    aligned: inc.filter((i) => ch.align[i.key]).length, closing: inc.filter((i) => i.close && ch.close[i.key]).length, recomputed: inc.filter((i) => i.recompute).length, filled: ch.fill ? inc.filter((i) => i.status === 'holding' && (i.fill.avgCost || i.fill.isin || i.fill.name)).length : 0,
     closed: inc.filter((i) => i.status === 'closed').length, check: nChk, review: warnOps + res.ambiguous.length + res.bad.length + nChk, diverg: pl.instruments.filter((i) => i.divergence)
   };
 }
 
 function drawDegiro(m, cur, keepChoices) {
   if (m.dataset.confirming === '1') { m.dataset.confirming = ''; const bx = $('#dgConfirm', m); if (bx) bx.classList.add('hide'); }
-  const ch = keepChoices ? degiroChoices(m, cur.pl) : { off: {}, align: {}, fill: true };
+  const ch = keepChoices ? degiroChoices(m, cur.pl) : { off: {}, align: {}, close: Object.fromEntries(cur.pl.instruments.filter((i) => i.close).map((i) => [i.key, true])), fill: true };
   const { pl, res, det } = cur, t = degiroTotals(cur, ch);
   const fmtQ = (q) => fmtNum(q);
   const missing = det.missing.length;
@@ -265,6 +266,7 @@ function drawDegiro(m, cur, keepChoices) {
     if (i.status === 'closed') return '<span class="badge">Soldée</span>' + note('Vendue en totalité : <b>pas ajoutée</b> au portefeuille actuel, opérations conservées dans l\'historique (résultat réalisé : ' + (i.led.realizedKnown ? fmtMoney(i.led.realized, i.acctCur) : 'inconnu') + ').');
     if (i.status === 'archive') return '<span class="badge">Déjà archivée</span>';
     let s = '<span class="badge info">Déjà présente</span> ' + note(i.recompute ? 'Position issue de l\'import : <b>recalculée</b> ' + fmtQ(i.update.from) + ' → ' + fmtQ(i.update.to) + (i.update.pruTo != null ? ', PRU ' + fmtMoney(i.update.pruTo, i.acctCur) : '') + '.' : 'Position et PRU <b>conservés</b>.');
+    if (i.close) s += note('<span class="warn-t">Vente de ' + fmtQ(i.close.sold) + ' titre(s) dans le fichier = position de l\'application (' + fmtQ(i.close.app) + ') : position entièrement vendue.</span>' + (i.close.incomplete ? ' Les achats antérieurs ne sont pas dans ce fichier : une ouverture approximative (quantité et PRU saisis) est ajoutée à l\'historique.' : '')) + '<label class="chk dg-align"><input type="checkbox" data-close="' + esc(i.key) + '"' + (ch.close[i.key] ? ' checked' : '') + '><span>Passer la position en « Clôturée » <small>(historique conservé, rien supprimé ; décochez pour la garder en portefeuille)</small></span></label>';
     if (i.divergence) s += note('<span class="warn-t">Quantité : application ' + fmtQ(i.divergence.app) + ' ≠ historique ' + fmtQ(i.divergence.file) + '</span> (un fractionnement ou une opération sur titres manque peut-être).');
     if (i.pruDiff) s += note('PRU saisi ' + fmtMoney(i.pruDiff.app, i.pruDiff.cur) + ' ≠ PRU calculé ' + fmtMoney(i.pruDiff.file, i.pruDiff.cur) + '.');
     const fills = []; if (i.fill.avgCost) fills.push('PRU manquant → ' + fmtMoney(i.fill.avgCost.value, i.fill.avgCost.cur)); if (i.fill.isin) fills.push('ISIN'); if (i.fill.name) fills.push('nom');
@@ -303,7 +305,7 @@ function drawDegiro(m, cur, keepChoices) {
   const dRow = $('#dgDivRow', m); if (dRow) dRow.classList.toggle('hide', !t.divGroups);
   $('#dgOpsRow', m).classList.toggle('hide', !det.statement);
   const addDivs = t.divGroups > 0 && $('#dgDiv', m) && $('#dgDiv', m).checked;
-  const goBtn = $('#dgGo', m); goBtn.disabled = missing > 0 || (!addDivs && t.newTx === 0 && t.aligned === 0 && t.recomputed === 0 && t.filled === 0 && t.newPos === 0 && t.closed === 0 && t.check === 0 && !(pl.instruments.some((i) => i.status === 'archive' && !!i.check !== !!(i.ref && i.ref.ref.check))));
+  const goBtn = $('#dgGo', m); goBtn.disabled = missing > 0 || (!addDivs && t.newTx === 0 && t.aligned === 0 && t.recomputed === 0 && t.closing === 0 && t.filled === 0 && t.newPos === 0 && t.closed === 0 && t.check === 0 && !(pl.instruments.some((i) => i.status === 'archive' && !!i.check !== !!(i.ref && i.ref.ref.check))));
   goBtn.textContent = goBtn.disabled ? 'Rien à importer' : 'Importer (' + t.newTx + ' opération' + (t.newTx > 1 ? 's' : '') + (addDivs ? ' + ' + t.divGroups + ' dividende' + (t.divGroups > 1 ? 's' : '') : '') + ')';
 }
 
@@ -311,7 +313,7 @@ async function confirmDegiro(m, cur) {
   const ch = degiroChoices(m, cur.pl), t = degiroTotals(cur, ch);
   const body = '<ul class="dg-conf"><li><b>' + t.newTx + '</b> opération(s) ajoutée(s) à l\'historique (' + t.dups + ' doublon(s) ignoré(s))</li><li><b>' + t.newPos + '</b> position(s) créée(s) avec leur PRU calculé</li><li><b>' + t.closed + '</b> position(s) soldée(s) archivée(s) (non affichée(s) dans le portefeuille actuel)</li>' +
     (t.check ? '<li><b>' + t.check + '</b> actif(s) à vérifier : opérations conservées, <b>aucune position créée</b></li>' : '') + (t.divGroups && $('#dgDiv', m).checked ? '<li><b>' + t.divGroups + '</b> dividende(s) du relevé de compte : montants réels (brut, retenue, net), doublons ignorés</li>' : '') +
-    '<li><b>' + t.kept + '</b> position(s) existante(s) conservée(s)' + (t.filled ? ', ' + t.filled + ' complétée(s) d\'une information manquante' : '') + (t.aligned ? ', <b>' + t.aligned + ' alignée(s) sur l\'historique (quantité et PRU remplacés)</b>' : '') + '</li></ul>' +
+    '<li><b>' + t.kept + '</b> position(s) existante(s) conservée(s)' + (t.filled ? ', ' + t.filled + ' complétée(s) d\'une information manquante' : '') + (t.aligned ? ', <b>' + t.aligned + ' alignée(s) sur l\'historique (quantité et PRU remplacés)</b>' : '') + '</li>' + (t.closing ? '<li><b>' + t.closing + '</b> position(s) vendue(s) en totalité <b>passée(s) en « Clôturées »</b> (historique conservé)</li>' : '') + '</ul>' +
     '<p>Le fichier d\'origine est conservé comme source d\'import et une copie de vos données est gardée : vous pourrez <b>annuler cet import</b> (Paramètres → Sauvegarde, ou le bouton « Annuler » qui s\'affiche ensuite).</p>';
   const box = $('#dgConfirm', m);
   if (m.dataset.confirming !== '1') {           // 1er clic : récapitulatif explicite dans la fenêtre (rien n'est modifié) ; 2e clic : application
@@ -339,7 +341,7 @@ async function confirmDegiro(m, cur) {
   state.imports.slice(0, -3).forEach((x) => { delete x.raw; });
   saveState(); closeModal();
   view.port.tab = 'ops'; view.ops.asset = 'all';
-  const parts = [r.tx + ' opération(s)']; if (divRes) parts.push('dividendes : ' + divRes.fresh + ' nouveau(x), ' + (divRes.known + divRes.adopted) + ' déjà connu(s), ' + divRes.updated + ' mis à jour, ' + divRes.ignored + ' ignoré(s)' + (divRes.stubs.length ? ', ' + divRes.stubs.length + ' société(s) non détenue(s)' : '')); if (r.created.length) parts.push(r.created.length + ' position(s) créée(s)'); if (r.archived.length) parts.push(r.archived.length + ' soldée(s) archivée(s)'); if (r.checked.length) parts.push(r.checked.length + ' à vérifier'); if (r.filled) parts.push(r.filled + ' complétée(s)'); if (r.aligned) parts.push(r.aligned + ' alignée(s)');
+  const parts = [r.tx + ' opération(s)']; if (divRes) parts.push('dividendes : ' + divRes.fresh + ' nouveau(x), ' + (divRes.known + divRes.adopted) + ' déjà connu(s), ' + divRes.updated + ' mis à jour, ' + divRes.ignored + ' ignoré(s)' + (divRes.stubs.length ? ', ' + divRes.stubs.length + ' société(s) non détenue(s)' : '')); if (r.created.length) parts.push(r.created.length + ' position(s) créée(s)'); if (r.archived.length) parts.push(r.archived.length + ' soldée(s) archivée(s)'); if (r.checked.length) parts.push(r.checked.length + ' à vérifier'); if (r.filled) parts.push(r.filled + ' complétée(s)'); if (r.aligned) parts.push(r.aligned + ' alignée(s)'); if (r.closed) parts.push(r.closed + ' position(s) clôturée(s)');
   go('portfolio'); renderPage();
   toast('Import terminé : ' + parts.join(' · ') + '.', { ms: 14000, action: { label: 'Annuler l\'import', fn: undoLastImport } });
   enrichAfterImport(r.created, r.archived.concat(r.checked)).then(() => runDividendAnalysis({ auto: true, ids: null })).catch((e) => console.error(e));

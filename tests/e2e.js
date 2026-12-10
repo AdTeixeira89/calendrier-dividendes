@@ -989,6 +989,23 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     ok(/4\s+nouvelle\(s\) à ajouter/.test(sum) && /5\s+déjà connue\(s\) \/ doublon/.test(sum), 'complément : 4 nouvelles, 5 doublons — ' + sum);
   });
 
+  await test('import DEGIRO : la vente du fichier solde la position de l\'application → clôture PROPOSÉE (cochée), position sortie du portefeuille sans seconde vente ; réimport = aucun doublon', async () => {
+    RELAY.old = false;
+    const HEAD2 = "Date,Heure,Produit,Code ISIN,Place boursière sectionnée,Lieu d'exécution,Quantité,Cours,,Montant devise locale,,Montant EUR,Taux de change,Frais conversion AutoFX,Frais de courtage et/ou de parties,Montant négocié EUR,ID Ordre";
+    const csv2 = [HEAD2, '22-10-2026,11:21,"ACME SA",FR0000000001,EPA,XPAR,-20,"14,85",EUR,"297,00",EUR,"297,00",,,"-2,00","295,00",aaaaaaaa-0000-4000-8000-000000000001'].join('\n');
+    const seed = SEED(0); seed.holdings = [H(0, { ticker: 'ACM.PA', displayTicker: 'ACM.PA', isin: 'FR0000000001', name: 'ACME SA', quantity: 20, avgCost: 13 }), H(1, { name: 'Autre', quantity: 5, avgCost: 10 })];
+    const p = await device({ guest: true, seed }); await p.open(); await dgOpen(p, csv2, 'Transactions_2.csv');
+    ok(/entièrement vendue/.test(await p.locator('#dgInst').innerText()), 'la vente qui solde la position est signalée');
+    eq(await p.locator('input[data-close]').count(), 1, 'case « Passer la position en Clôturée »'); ok(await p.locator('input[data-close]').isChecked(), 'cochée par défaut (décochable)');
+    await dgConfirm(p); await waitIdle(p);
+    let st = await storeOf(p); eq(st.holdings.map((h) => h.name), ['Autre'], 'Acme sort du portefeuille'); eq(st.archive.map((a) => a.name), ['ACME SA'], 'et passe en clôturées');
+    eq(st.transactions.filter((x) => x.type === 'sell').length, 1, 'une seule vente'); eq(await p.evaluate(() => Ledger.reappeared(state).length), 0, 'aucune position « réapparue »');
+    // réimport : doublon reconnu, rien ne change
+    const snap = JSON.stringify(st.transactions.map((x) => x.id)); await dgOpen(p, csv2, 'Transactions_2.csv');
+    ok(/1\s+déjà connue\(s\)/.test((await p.locator('#dgSummary').innerText()).replace(/\n/g, ' ')), 'réimport : doublon reconnu'); ok(await p.locator('#dgGo').isDisabled(), 'rien à importer');
+    await p.evaluate(() => closeModal()); st = await storeOf(p); eq(JSON.stringify(st.transactions.map((x) => x.id)), snap, 'aucune transaction ajoutée'); eq(p.errors, [], 'aucune erreur JS');
+  });
+
   await test('import DEGIRO : positions existantes JAMAIS écrasées (PRU saisi, logo, nom) ; divergence signalée ; complément des seules infos manquantes ; alignement uniquement sur demande ; retour arrière', async () => {
     RELAY.old = false;
     const seed = SEED(0); seed.holdings = [
