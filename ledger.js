@@ -454,7 +454,7 @@
       const existing = refObj ? txs.filter((t) => sameIds.has(t.holdingId) && (t.type === 'buy' || t.type === 'sell')) : [];
       const byOrder = new Set(existing.filter((t) => t.orderId).map((t) => t.type + '|' + t.orderId));   // même ordre DEGIRO déjà enregistré (ancien identifiant d'import, autre version)
       const used = new Set(), skipPair = new Set(), pairExt = new Set(existing.filter((t) => t.splitPair && t.extId).map((t) => t.extId));
-      const dupOps = [], newOps = [];
+      const dupOps = [], newOps = []; let inst0similar = [];
       list.forEach((o) => {
         if (byExt.has(o.extId)) { dupOps.push(o); if (pairExt.has(o.extId)) skipPair.add(o); return; }
         if (o.orderId && list.filter((x) => x.orderId === o.orderId).length === 1 && byOrder.has(o.type + '|' + o.orderId)) { dupOps.push(o); return; }
@@ -462,6 +462,9 @@
         const j = existing.findIndex((t, idx) => !used.has(idx) && t.date === o.date && t.type === o.type && Math.abs(Number(t.qty) - o.qty) < EPS && priceClose(Number(t.price), o.price));
         if (j >= 0) { used.add(j); dupOps.push(o); if (existing[j].splitPair) skipPair.add(o); } else newOps.push(o);
       });
+      // « ressemblante » : même sens et même quantité à quelques jours près, mais date ou prix différents → possible doublon saisi à la main. Jamais retiré automatiquement : signalé, l'utilisateur décide.
+      const dayN = (d) => Date.parse(d + 'T00:00:00Z') / 864e5;
+      inst0similar = newOps.map((o) => { const j = existing.findIndex((t, idx) => !used.has(idx) && t.type === o.type && Math.abs(Number(t.qty) - o.qty) < EPS && t.date && Math.abs(dayN(t.date) - dayN(o.date)) <= 5); return j >= 0 ? { date: o.date, type: o.type, qty: o.qty, price: o.price, priceCur: o.priceCur, txDate: existing[j].date, txPrice: Number(existing[j].price), txCur: existing[j].currency || existing[j].acctCur } : null; }).filter(Boolean);
       const fileIds = new Set(list.map((o) => o.extId)), cur0 = last.acctCur;
       // historique connu = opérations du fichier + opérations déjà enregistrées que ce fichier ne contient pas (autre source, ancien export)
       const extra = existing.filter((t, idx) => !used.has(idx) && !t.splitPair && !(t.extId && fileIds.has(t.extId))).map((t) => ({ date: t.date, time: t.time || '', type: t.corp ? (t.type === 'buy' ? 'grant' : 'retire') : t.type, qty: Number(t.qty), amt: (t.acctCur || t.currency) === cur0 ? txAmount(t) : null, fees: Number(t.fees || 0), line: 'enregistrée' }));
@@ -469,7 +472,7 @@
         .concat(extra, corpEntries(st2, isNameKey(key) ? '' : key));
       const led = run(entries);
       const inst = { key, isin: isNameKey(key) ? '' : key, name, ops: list, newOps, dupOps, led, include: true, ref: found, currency: last.priceCur, acctCur: last.acctCur, venue: last.venue || '',
-        status: 'check', reasons: [], fill: {}, divergence: null, pruDiff: null, first: led.first, last: led.last, check: null, extraKnown: extra.length };
+        status: 'check', reasons: [], similar: inst0similar, fill: {}, divergence: null, pruDiff: null, first: led.first, last: led.last, check: null, extraKnown: extra.length };
       inst.warnCount = list.filter((o) => o.warn && o.warn.length).length;
       const v = verdict(led, key, ref); inst.verdict = v;
       if (v.code === 'negative' || v.code === 'unreferenced' || v.code === 'qty_mismatch') { inst.check = { code: v.code, msg: v.msg }; inst.reasons.push(v.msg); }
@@ -491,8 +494,9 @@
       // Vente(s) du fichier qui soldent EXACTEMENT la quantité détenue (ou historique complet à 0) : clôture PROPOSÉE (case cochée, décochable), jamais silencieuse
       if (hq > EPS && !inst.recompute) {
         const net = newOps.reduce((x, o) => x + (o.type === 'buy' ? 1 : -1) * o.qty, 0), sold = newOps.filter((o) => o.type === 'sell').reduce((x, o) => x + o.qty, 0);
-        const closes = v.code === 'closed' || (v.code === 'negative' && qtyNear(hq + net, 0, state));
-        if (closes && sold > EPS) { inst.close = { app: hq, sold: r8(sold), last: led.last, incomplete: v.code === 'negative' }; inst.divergence = null; }
+        const soldAll = list.filter((o) => o.type === 'sell').reduce((x, o) => x + o.qty, 0);      // y compris les ventes déjà importées (réimport d'un fichier connu : la position reste à clôturer)
+        if (v.code === 'closed' && (soldAll > EPS || existing.some((t) => t.type === 'sell'))) { inst.close = { app: hq, sold: r8(soldAll), last: led.last, incomplete: false }; inst.divergence = null; }
+        else if (v.code === 'negative' && sold > EPS && qtyNear(hq + net, 0, state)) { inst.close = { app: hq, sold: r8(sold), last: led.last, incomplete: true }; inst.divergence = null; }
       }
       const hAvg = Number(h.avgCost) > 0 ? Number(h.avgCost) : null, hCostCur = h.costCurrency || h.currency || 'EUR';
       if (hAvg == null && led.pru != null && qtyOk && !inst.recompute) inst.fill.avgCost = { value: led.pru, cur: inst.acctCur };

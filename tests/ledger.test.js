@@ -661,6 +661,14 @@ t('actions gratuites reçues (recordFreeShares) : quantité +, coût inchangé, 
   // 5. doublon : même ordre DEGIRO déjà enregistré avec un autre identifiant d'import (ancienne version) → ignoré
   s = st0(); s.transactions.push({ id: 'o1', holdingId: 'a', date: '2026-10-21', type: 'sell', qty: 20, price: 14.8, fees: 2, currency: 'EUR', source: 'degiro', extId: 'dg:ancien:1', orderId: 'aaaaaaaa-0000-4000-8000-000000000001' });
   a = inst(run(s, csv).pl, 'FR0000000001'); assert.strictEqual(a.dupOps.length, 1, 'même ID d\'ordre = même opération'); assert.strictEqual(a.newOps.length, 0);
+  // 6. fichier déjà importé (toutes les opérations sont des doublons) mais la position est restée à 20 alors que l'historique est à 0 : la clôture reste proposée
+  s = st0(); s.transactions.push({ id: 'b1', holdingId: 'a', date: '2026-01-05', type: 'buy', qty: 20, price: 13, fees: 0, currency: 'EUR', source: 'manual' });
+  run(s, csv); s.holdings = [hold({ id: 'a', isin: 'FR0000000001', name: 'ACME SA', quantity: 20, avgCost: 13 })];          // la position « revient » (quantité 20) après l'import
+  const again = run(s, csv); a = inst(again.pl, 'FR0000000001'); assert.strictEqual(a.newOps.length, 0); assert.ok(a.close, 'clôture proposée même si tout est déjà connu');
+  const k3 = a.key; run(s, csv, { close: { [k3]: true } }); assert.strictEqual(s.holdings.length, 0); assert.strictEqual(s.transactions.filter((x) => x.type === 'sell').length, 1, 'toujours une seule vente');
+  // 7. opération ressemblante (même quantité, date et prix différents, saisie manuelle) : signalée, jamais supprimée ni fusionnée
+  s = st0(); s.transactions.push({ id: 'm9', holdingId: 'a', date: '2026-10-20', type: 'sell', qty: 20, price: 15.5, fees: 0, currency: 'EUR', source: 'manual' });
+  a = inst(run(s, csv).pl, 'FR0000000001'); assert.strictEqual(a.newOps.length, 1); assert.strictEqual(a.similar.length, 1, 'possible doublon signalé'); assert.strictEqual(a.similar[0].txDate, '2026-10-20');
   console.log('ok   vente importée qui solde une position : clôture proposée (jamais devinée), idempotence, doublons d\'une autre source reconnus'); n++;
 })();
 
