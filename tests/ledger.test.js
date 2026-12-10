@@ -611,4 +611,24 @@ t('actions gratuites reçues (recordFreeShares) : quantité +, coût inchangé, 
   st = mk(); st.transactions = []; const r2 = L.recordFreeShares(st, 'h', { date: '2026-06-10', qty: 3 }, deps); assert.ok(r2.ok && r2.openingAdded); near(st.holdings[0].avgCost, 150 * 27 / 30); near(led(st).q, 30); near(led(st).pru, st.holdings[0].avgCost);
 });
 
+/* ---- Position vendue mais revenue dans le portefeuille (copie d'un autre appareil) : détection, remise en clôturée SANS seconde vente ---- */
+(() => {
+  const T = (id, date, type, qty, price) => ({ id, holdingId: 'ca', date, type, qty, price, fees: 0, currency: 'EUR', amountAcct: qty * price, acctCur: 'EUR', source: 'degiro', extId: 'x-' + id });
+  const base = () => ({ holdings: [{ id: 'ca', ticker: 'ACA.PA', isin: 'FR0000045072', name: 'Crédit Agricole', quantity: 100, avgCost: 10, currency: 'EUR', account: 'a', derived: true, addedAt: '2024-01-01' }], archive: [], accounts: [{ id: 'a' }], settings: {}, payments: [{ id: 'p1', holdingId: 'ca', payDate: '2025-05-20', gross: 20 }], corp: [], isinAlias: {},
+    transactions: [T('t1', '2024-01-02', 'buy', 100, 10), T('t2', '2026-12-05', 'sell', 100, 16)] });
+  const deps = { uid: (() => { let k = 0; return () => 'u' + (++k); })(), today: '2026-12-10' };
+  let st = base(); const r = L.reappeared(st); assert.strictEqual(r.length, 1); assert.strictEqual(r[0].code, 'sold'); assert.strictEqual(r[0].closedAt, '2026-12-05');
+  const ntx = st.transactions.length, npay = st.payments.length, out = L.closeReappeared(st, 'ca', deps);
+  assert.ok(out.ok); assert.strictEqual(st.holdings.length, 0, 'sortie des positions détenues'); assert.strictEqual(st.archive.length, 1, 'dans les clôturées'); assert.strictEqual(st.transactions.length, ntx, 'aucune opération ajoutée ni supprimée (pas de seconde vente)'); assert.strictEqual(st.payments.length, npay, 'versements conservés');
+  assert.strictEqual(L.reappeared(st).length, 0, 'plus rien à signaler');
+  // copie revenue alors que la fiche clôturée existe déjà : on retire seulement la copie « détenue »
+  st = base(); st.archive.push({ id: 'ca', ticker: 'ACA.PA', isin: 'FR0000045072', name: 'Crédit Agricole', account: 'a', closedAt: '2026-12-05' });
+  const b = L.reappeared(st); assert.strictEqual(b[0].code, 'both'); assert.ok(L.closeReappeared(st, 'ca', deps).ok); assert.deepStrictEqual([st.holdings.length, st.archive.length, st.transactions.length], [0, 1, 2]);
+  // une position vraiment détenue (ou saisie à la main sans transactions) n'est JAMAIS signalée
+  st = base(); st.transactions = [T('t1', '2024-01-02', 'buy', 100, 10)]; assert.strictEqual(L.reappeared(st).length, 0, 'achat sans vente : normale');
+  st = base(); st.transactions = []; assert.strictEqual(L.reappeared(st).length, 0, 'sans transactions : saisie manuelle, jamais signalée');
+  st = base(); st.transactions = [T('t1', '2024-01-02', 'buy', 100, 10), T('t2', '2025-06-05', 'sell', 100, 16), T('t3', '2026-03-01', 'buy', 40, 12)]; assert.strictEqual(L.reappeared(st).length, 0, 'vendue puis rachetée : légitime');
+  console.log('ok   position vendue revenue dans le portefeuille : détectée, remise en clôturée sans seconde vente, jamais de faux positif'); n++;
+})();
+
 console.log('\n' + n + ' tests réussis');

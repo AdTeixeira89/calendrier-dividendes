@@ -66,4 +66,31 @@ t('11. Premier échange (aucune base) : union par identifiant, sans suppression,
   const m = S.merge3(null, A, B, false); assert.deepStrictEqual([ids(m.payments), m.holdings[0].quantity], [['p1', 'pa', 'pb'], 99]);
 });
 
+/* ---- Position vendue sur un appareil, simplement actualisée sur l'autre : elle ne doit JAMAIS revenir dans le portefeuille ---- */
+const sellOn = (st) => { const h = st.holdings.shift(); st.archive.push({ id: h.id, account: h.account, isin: h.isin, name: h.name, closedAt: '2026-12-05' }); st.transactions.push({ id: 'tsell', holdingId: h.id, date: '2026-12-05', type: 'sell', qty: 10, price: 160, extId: 'dg:x:2' }); return st; };
+const refreshOn = (st) => { const h = st.holdings[0]; h.dividend = Object.assign({}, h.dividend, { updatedAt: '2026-12-09T08:00:00Z', lastAmount: 3.1 }); h.sector = 'Basic Materials'; h.country = 'France'; return st; };
+const where = (m, id) => [(m.holdings || []).some((x) => x.id === id), (m.archive || []).some((x) => x.id === id)];
+t('12. Vendue sur un appareil, seulement actualisée (cours, dividendes déduits du marché) sur l\'autre : la position reste CLÔTURÉE, dans les deux sens', () => {
+  const base = SB(), A = sellOn(clone(base)), B = refreshOn(clone(base));
+  [[A, B, true], [A, B, false], [B, A, true], [B, A, false]].forEach(([l, r, pl], i) => {
+    const m = m3(base, l, r, pl); assert.deepStrictEqual(where(m, 'h1'), [false, true], 'cas ' + i + ' : ni détenue ni en double'); assert.ok(m.transactions.some((x) => x.id === 'tsell'), 'la vente est conservée'); assert.strictEqual(m.transactions.filter((x) => x.type === 'sell').length, 1, 'une seule vente');
+  });
+});
+t('13. Vendue sur un appareil, VRAIMENT modifiée sur l\'autre (quantité saisie) : jamais dans les deux listes à la fois, c\'est la clôture qui décide', () => {
+  const base = SB(), A = sellOn(clone(base)), B = clone(base); B.holdings[0].quantity = 12;
+  [[A, B, true], [A, B, false], [B, A, true], [B, A, false]].forEach(([l, r, pl], i) => { const m = m3(base, l, r, pl); assert.deepStrictEqual(where(m, 'h1'), [false, true], 'cas ' + i); });
+});
+t('14. Position clôturée puis ROUVERTE sur un appareil pendant que l\'autre actualise sa fiche clôturée : elle reste détenue, une seule fois', () => {
+  const base = SB(); base.holdings = []; base.archive = [{ id: 'h1', account: 'a1', isin: 'FR0000120073', name: 'Air Liquide', closedAt: '2026-01-01' }];
+  const A = clone(base); A.archive = []; A.holdings = [{ id: 'h1', account: 'a1', isin: 'FR0000120073', name: 'Air Liquide', quantity: 5, avgCost: 150, dividend: {} }];
+  const B = clone(base); B.archive[0].currency = 'EUR'; B.archive[0].ticker = 'AI.PA';
+  [[A, B, true], [A, B, false], [B, A, true], [B, A, false]].forEach(([l, r, pl], i) => { const m = m3(base, l, r, pl); assert.deepStrictEqual(where(m, 'h1'), [true, false], 'cas ' + i); });
+});
+t('15. Position supprimée sur un appareil : une actualisation automatique de l\'autre ne la fait pas revenir ; une vraie modification (quantité) est conservée', () => {
+  const base = SB(), A = clone(base); A.holdings = []; A.payments = []; A.transactions = [];
+  assert.strictEqual(m3(base, A, refreshOn(clone(base)), true).holdings.length, 0, 'actualisation seule : reste supprimée');
+  assert.strictEqual(m3(base, refreshOn(clone(base)), A, false).holdings.length, 0, 'idem dans l\'autre sens');
+  const B = clone(base); B.holdings[0].quantity = 11; assert.strictEqual(m3(base, A, B, true).holdings.length, 1, 'modification réelle contre suppression : conservée (rien n\'est perdu)');
+});
+
 console.log('\n' + n + ' tests réussis' + (failed ? ', ' + failed + ' échec(s)' : ''));

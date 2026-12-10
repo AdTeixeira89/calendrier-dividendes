@@ -697,6 +697,20 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
   const HP = (i, o) => H(i, Object.assign({ price: 60 + i * 10, priceAt: '2026-10-09', avgCost: 50, quantity: 10, sector: ['Technology', 'Healthcare', 'Energy'][i % 3], country: ['États-Unis', 'France', 'Allemagne'][i % 3], hist: { from: ymAgo(24), c: Array.from({ length: 25 }, (_, k) => 40 + (k * (20 + i * 10)) / 24) } }, o || {}));
   const PSEED = (n, o) => { const x = SEED(0); x.holdings = Array.from({ length: n }, (_, i) => HP(i, o)); return x; };
 
+  await test('position vendue revenue dans le portefeuille (copie d\'un autre appareil) : signalée dans la cloche, remise en clôturée sur décision, aucune seconde vente', async () => {
+    RELAY.old = false;
+    const seed = SEED(0), T = (id, date, type, qty, price) => ({ id, holdingId: 'ca', date, type, qty, price, fees: 0, currency: 'EUR', amountAcct: qty * price, acctCur: 'EUR', source: 'degiro', extId: 'x-' + id });
+    seed.holdings = [{ id: 'ca', ticker: 'ACA.PA', displayTicker: 'ACA.PA', isin: 'FR0000045072', name: 'Crédit Agricole', type: 'stock', instrumentType: 'EQUITY', quantity: 100, avgCost: 10, currency: 'EUR', price: 16, priceAt: RECENT_QUOTE, account: 'main', derived: true, source: 'degiro', addedAt: '2024-01-01', dividend: { none: true, lastAmount: null, frequency: 'none' } }];
+    seed.archive = []; seed.transactions = [T('t1', '2024-01-02', 'buy', 100, 10), T('t2', '2026-12-05', 'sell', 100, 16)];
+    const p = await device({ guest: true, seed }); p.setDefaultTimeout(20000); await p.open(1200);
+    await p.click('#bellBtn'); await p.waitForSelector('#bellPanel:not(.hide)');
+    const txt = await p.locator('#bellPanel').innerText(); ok(/Crédit Agricole : position vendue mais revenue dans le portefeuille/.test(txt) && /Ne la revendez pas/.test(txt), 'alerte claire dans la cloche : ' + txt.replace(/\s+/g, ' ').slice(0, 200));
+    ok((await p.evaluate(() => JSON.parse(localStorage.getItem('dividendCalendarApp_v1')).holdings.length)) === 1, 'rien n\'est corrigé tout seul');
+    await p.getByText('Remettre en position clôturée').first().click(); await p.waitForTimeout(600);
+    const st = await p.evaluate(() => { const s = JSON.parse(localStorage.getItem('dividendCalendarApp_v1')); return { h: s.holdings.length, a: s.archive.length, tx: s.transactions.map((t) => t.type + ':' + t.qty), sells: s.transactions.filter((t) => t.type === 'sell').length }; });
+    eq([st.h, st.a, st.sells, st.tx.length], [0, 1, 1, 2], 'clôturée, une seule vente, aucune opération ajoutée : ' + JSON.stringify(st));
+    await p.click('#bellBtn').catch(() => {}); ok(!/revenue dans le portefeuille/.test(await p.locator('#bellPanel').innerText().catch(() => '')), 'l\'alerte disparaît'); eq(p.errors, [], 'aucune erreur JS'); await p.close();
+  });
   await test('scanner : une rubrique du menu, 15 ratios réels (pas de chiffres de démonstration), note, devises, erreurs claires', async () => {
     const p = await device({ guest: true, seed: PSEED(3) }); await p.open();
     await p.click('.sidebar [data-go=scanner]'); await p.waitForTimeout(300); ok(p.url().endsWith('#/scanner'), 'lien scanner : ' + p.url());

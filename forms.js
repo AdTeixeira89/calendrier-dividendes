@@ -1283,6 +1283,20 @@ function priceSuspects() {
   });
   return out;
 }
+/* Position VENDUE (d'après vos transactions) mais revenue dans le portefeuille — typiquement après une synchronisation entre deux appareils.
+   Rien n'est corrigé tout seul : le bouton la remet parmi les positions clôturées SANS ajouter de vente ni supprimer d'opération (annulable). */
+function reappearedNotices() {
+  return Ledger.reappeared(state).map((x) => ({ id: 'reapp:' + x.id + ':' + x.code, level: 'warn',
+    title: x.name + ' : position vendue mais revenue dans le portefeuille',
+    body: x.code === 'both' ? '<b>' + esc(x.name) + '</b> figure à la fois dans vos positions détenues et dans vos positions clôturées (copie revenue d\'un autre appareil lors d\'une synchronisation). Ne la revendez pas : aucune vente n\'est nécessaire.'
+      : 'D\'après vos transactions, <b>' + esc(x.name) + '</b> a été entièrement vendue' + (x.closedAt ? ' (dernière opération le ' + esc(fmtDate(x.closedAt)) + ')' : '') + ', mais elle figure encore dans vos positions détenues avec ' + esc(fmtNum(x.qty)) + ' titre(s). Cela arrive quand un autre appareil, pas encore à jour, renvoie l\'ancienne fiche lors de la synchronisation. <b>Ne la revendez pas</b> : cela créerait une seconde vente.',
+    accept: { label: 'Remettre en position clôturée', ack: false, run: () => {
+      const prev = state.undo; snapshotForUndo('Position remise en clôturée : ' + x.name);
+      const r = Ledger.closeReappeared(state, x.id, { uid, today: todayISO() });
+      if (r.ok === false) { if (prev) state.undo = prev; else delete state.undo; toast(r.error || 'Opération impossible.', { error: true }); return; }
+      saveState(); renderPage(); toast(x.name + ' : remise parmi les positions clôturées (aucune vente ajoutée).', { ms: 9000, action: { label: 'Annuler', fn: () => undoLastImport() } }); } },
+    edit: { label: 'Ouvrir la fiche', run: () => openHoldingModal(x.id) } }));
+}
 function priceSuspectNotices() {
   return priceSuspects().map(({ h, why, manual, delisted }) => ({ id: 'pxsus:' + h.id + ':' + Math.round(h.price), level: 'warn', title: 'Cours à vérifier : ' + (h.name || h.displayTicker || h.ticker),
     body: 'Pour <b>' + esc(h.name || h.displayTicker || h.ticker) + '</b> (' + esc(h.displayTicker || h.ticker) + '), ' + esc(why) + '.' + (manual ? ' <b>Ce cours a été saisi à la main (« Ne plus actualiser ») : il n\'est jamais actualisé.</b>' : delisted ? ' <b>Cette société est déclarée « plus cotée » : son cours n\'est plus actualisé.</b>' : '') + ' Souvent une erreur de <b>devise</b> (cours en HKD, USD, GBp… lu comme des euros) ou de <b>place de cotation</b> : la valeur du portefeuille et la plus-value en sont faussées. Ouvrez la fiche et vérifiez le symbole et la devise du cours.<br><span class="muted">Symbole <b>' + esc(h.ticker || '—') + '</b> · devise du cours <b>' + esc(h.currency || 'EUR') + '</b> · prix de revient en <b>' + esc(h.costCurrency || h.currency || 'EUR') + '</b>' + (h.priceAt ? ' · cours du ' + esc(fmtDate(String(h.priceAt).slice(0, 10))) : '') + '</span>',

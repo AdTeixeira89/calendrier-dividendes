@@ -627,6 +627,28 @@
     state.archive.push({ id: h.id, ticker: h.ticker, displayTicker: h.displayTicker, isin: h.isin, name: h.name, currency: h.currency, account: h.account, source: h.source || 'manual', closedAt: led.last || deps.today, firstAt: led.first, hist: h.hist || null, splits: h.splits, logo: h.logo || null, marketAt: h.hist ? deps.today : undefined, userArchived: true, removedAt: deps.today, listing: h.listing, delistedAt: h.delistedAt });
     return { ok: true };
   }
+  /* Positions « réapparues » : à ne JAMAIS corriger automatiquement (c'est l'utilisateur qui décide).
+       - « both » : le même identifiant figure à la fois dans les positions détenues ET dans les clôturées (copie revenue d'un autre appareil) ;
+       - « sold » : d'après les transactions, la position est entièrement vendue (quantité 0) alors qu'elle figure encore parmi les positions détenues. */
+  function reappeared(state) {
+    const arch = new Set((state.archive || []).map((x) => x.id)), out = [];
+    (state.holdings || []).forEach((h) => {
+      const name = h.name || h.displayTicker || h.ticker || '?';
+      if (arch.has(h.id)) { out.push({ id: h.id, name, code: 'both' }); return; }
+      const { entries } = entriesFor(state, h); if (!entries.length) return;
+      const led = run(entries);
+      if (entries.some((e) => e.type === 'sell') && !led.negative && led.qty <= EPS && Number(h.quantity) > EPS) out.push({ id: h.id, name, code: 'sold', closedAt: led.last, qty: Number(h.quantity) });
+    });
+    return out;
+  }
+  /* Remet une position réapparue parmi les clôturées. Ne supprime AUCUNE transaction ni versement et n'en ajoute aucune (pas de seconde vente) :
+     si une fiche clôturée existe déjà, la copie « détenue » est simplement retirée ; sinon la position est archivée avec son historique. */
+  function closeReappeared(state, id, deps) {
+    const h = (state.holdings || []).find((x) => x.id === id); if (!h) return { ok: false, error: 'Position introuvable.' };
+    if ((state.archive || []).some((x) => x.id === id)) { state.holdings = state.holdings.filter((x) => x.id !== id); return { ok: true, kept: 'archive' }; }
+    return archiveKept(state, id, deps);
+  }
+
   /* Liquidation d'une position clôturée dont la vente n'a pas été enregistrée (société radiée, liquidée) : enregistre la vente des titres restants
      au produit total indiqué (0 = sans valeur → moins-value égale au coût). Décision de l'utilisateur, jamais automatique. */
   function liquidateArchived(state, id, o, deps) {
@@ -1171,7 +1193,7 @@
     return { ok: true, merged, enriched };
   }
 
-  root.Ledger = { norm, isISIN, inferDecimal, parseNumber, parseDate, parseTime, inferDateOrder, roleOf, detect, parseOps, assignIds, fingerprint, run, splitFactor, plan, apply, orderKey, otherKind, qtyEq,
+  root.Ledger = { reappeared, closeReappeared, norm, isISIN, inferDecimal, parseNumber, parseDate, parseTime, inferDateOrder, roleOf, detect, parseOps, assignIds, fingerprint, run, splitFactor, plan, apply, orderKey, otherKind, qtyEq,
     purchaseSummary, addPurchase, recordBuy, recordFreeShares, alignToLedger, removePurchase, txAmount, recordSale, groupDividends, statementDividends, legacyStatementId, auditPayments, applyAudit, holdingIsin, canon, entriesFor, corpEntries, referenceOf, verdict, reevaluate, addCorp, mergeInstruments, demote, archiveKept, liquidateArchived, promote, parsePositions, diagnose, previewMove, moveTransactions, findDuplicateTx, removeDuplicateTx, qtyNear, pruNear, marginOf, findSplitPairs, applySplitPair, findDuplicatePayments, mergeDuplicatePayments };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Ledger;
 })(typeof self !== 'undefined' ? self : this);

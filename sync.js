@@ -36,15 +36,25 @@
   }
 
   const idOf = (x) => (typeof x.id === 'string' ? 'i:' + x.id : 's:' + st(x));
-  function mergeList(b, l, r, pl) {
+  /* Champs réécrits AUTOMATIQUEMENT à chaque actualisation des cours (secteur, pays, calendrier de dividendes déduit du marché, date de mise à jour…).
+     Ils ne comptent jamais comme une « modification » face à une suppression ou une vente faite sur un autre appareil : sinon, un appareil qui s'est simplement
+     actualisé depuis la dernière synchronisation FERAIT REVENIR la position vendue ou supprimée ailleurs. */
+  const AUTO = ['sector', 'industry', 'country', 'instrumentType'];
+  const AUTO_DIV = ['updatedAt', 'lastAmount', 'frequency', 'none', 'anchorMonth', 'dateKind', 'payDayApi'];
+  const core = (h) => { const x = {}; Object.keys(h || {}).forEach((k) => { if (AUTO.indexOf(k) < 0) x[k] = h[k]; });
+    if (isObj(x.dividend)) { const d = {}; Object.keys(x.dividend).forEach((k) => { if (AUTO_DIV.indexOf(k) < 0) d[k] = x.dividend[k]; }); x.dividend = d; } return x; };
+  const sameCore = (a, b) => eq(core(a), core(b));
+
+  function mergeList(b, l, r, pl, same) {
+    same = same || eq;
     const mb = new Map(b.map((x) => [idOf(x), x])), ml = new Map(l.map((x) => [idOf(x), x])), mr = new Map(r.map((x) => [idOf(x), x]));
     const out = [], seen = new Set();
     const one = (k) => {
       if (seen.has(k)) return; seen.add(k);
       const bE = mb.get(k), lE = ml.get(k), rE = mr.get(k);
       if (lE && rE) out.push(mergeVal(bE, lE, rE, pl));
-      else if (lE) { if (!bE || !eq(lE, bE)) out.push(lE); }              // absent à distance : supprimé là-bas, sauf si modifié ici depuis
-      else if (rE) { if (!bE || !eq(rE, bE)) out.push(rE); }
+      else if (lE) { if (!bE || !same(lE, bE)) out.push(lE); }              // absent à distance : supprimé là-bas, sauf si modifié ici depuis
+      else if (rE) { if (!bE || !same(rE, bE)) out.push(rE); }
     };
     l.forEach((x) => one(idOf(x))); r.forEach((x) => one(idOf(x)));
     return out;
@@ -64,9 +74,32 @@
     if (Array.isArray(l) && Array.isArray(r) && isList(l) && isList(r)) return mergeList(Array.isArray(b) && isList(b) ? b : [], l, r, pl);
     return pl ? l : r;
   }
+  /* Positions détenues / clôturées : la suppression ou la clôture faite sur un appareil l'emporte sur une simple actualisation automatique faite sur l'autre. */
+  function mergeHoldLists(b, l, r, pl) {
+    if (Array.isArray(l) && Array.isArray(r) && isList(l) && isList(r)) return mergeList(Array.isArray(b) && isList(b) ? b : [], l, r, pl, sameCore);
+    return mergeVal(b, l, r, pl);
+  }
+  /* Une position ne peut pas être À LA FOIS détenue et clôturée. Si, après fusion, elle figure dans les deux listes parce qu'un appareil l'a vendue (ou rouverte)
+     pendant que l'autre la modifiait, c'est l'appareil qui l'a DÉPLACÉE qui décide (vente = clôturée ; réouverture = détenue). Si on ne peut pas trancher, rien n'est touché
+     (l'application signale alors la position à l'utilisateur, qui décide). */
+  function resolveMoves(base, local, remote, out) {
+    if (!Array.isArray(out.holdings) || !Array.isArray(out.archive)) return;
+    const loc = (st, id) => { const h = st && (st.holdings || []).some((x) => x.id === id), a = st && (st.archive || []).some((x) => x.id === id); return h && !a ? 'H' : a && !h ? 'A' : null; };
+    const inA = new Set(out.archive.map((x) => x.id)), dropH = new Set(), dropA = new Set();
+    out.holdings.forEach((h) => {
+      if (!inA.has(h.id)) return;
+      const b = loc(base, h.id), l = loc(local, h.id), r = loc(remote, h.id);
+      if (!l || !r || l === r) return;
+      const win = b === l ? r : b === r ? l : null; if (!win) return;
+      (win === 'A' ? dropH : dropA).add(h.id);
+    });
+    if (dropH.size) out.holdings = out.holdings.filter((x) => !dropH.has(x.id));
+    if (dropA.size) out.archive = out.archive.filter((x) => !dropA.has(x.id));
+  }
   function merge3(base, local, remote, pl) {
     const out = {}, keys = {}; [local, remote].forEach((s) => Object.keys(s || {}).forEach((k) => { if (!LOCAL_ONLY[k]) keys[k] = 1; }));
-    Object.keys(keys).forEach((k) => { const v = mergeVal(base ? base[k] : undefined, local[k], remote[k], pl); if (v !== undefined) out[k] = v; });
+    Object.keys(keys).forEach((k) => { const bv = base ? base[k] : undefined, v = (k === 'holdings' || k === 'archive') ? mergeHoldLists(bv, local[k], remote[k], pl) : mergeVal(bv, local[k], remote[k], pl); if (v !== undefined) out[k] = v; });
+    resolveMoves(base, local, remote, out);
     return out;
   }
 
