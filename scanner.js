@@ -4,7 +4,7 @@
    Module PUR (testable sous Node) : ne touche ni à l'état ni au réseau.
 
    Règles de fiabilité :
-     - aucun chiffre inventé : un ratio dont les données manquent (ex. EBITDA ou ratio de liquidité d'une banque) est « n/d »
+     - aucun chiffre inventé : un ratio dont les données manquent (ex. EBITDA ou cash libre d'une banque) est « n/d »
        et n'entre pas dans la note ; la note est recalculée sur les ratios disponibles et n'est donnée que si la couverture suffit ;
      - cours et comptes peuvent être dans deux devises (ex. ABB : cours en CHF, comptes en USD) : la conversion utilise le taux fourni
        (BCE) ; sans taux, les ratios concernés sont « n/d » ;
@@ -60,11 +60,11 @@
   const nd = (key, group, name, thr, why) => Object.assign(mk(key, group, name, thr, null, 'n/d', null, ''), { why: why || 'donnée indisponible' });
 
   const THR = {
-    per: 'Vert < 15 · 15–25 · > 25 rouge', peg: 'Vert < 1 · 1–1,5 · > 1,5 rouge', evebitda: 'Vert < 10 · 10–15 · > 15 rouge',
+    per: 'Vert < 15 · 15–25 · > 25 rouge', evfcf: 'Vert < 15 · 15–25 · > 25 rouge', pb: 'Vert < 1 · 1–1,8 · > 1,8 rouge', evebitda: 'Vert < 10 · 10–15 · > 15 rouge',
     roe: 'Vert > 20 % · 12–20 % · < 12 % rouge', roic: 'Vert > 15 % · 10–15 % · < 10 % rouge', marge: 'Vert > 20 % · 10–20 % · < 10 % rouge',
     ca: 'Vert > 10 % · 3–10 % · < 3 % rouge', bpa: 'Vert > 12 % · 5–12 % · < 5 % rouge', fcf: 'Vert > 10 % · 0–10 % · < 0 % rouge',
-    dette: 'Vert < 1 · 1–3 · > 3 rouge', liq: 'Vert > 1,8 · 1,2–1,8 · < 1,2 rouge', couv: 'Vert > 8× · 3–8× · < 3× rouge',
-    rend: 'Vert 2–5 % · 1–2 % ou 5–7 % · < 1 % ou > 7 % rouge', payout: 'Vert 30–60 % · 60–80 % (ou < 30 %) · > 80 % rouge', fcfy: 'Vert > 6 % · 3–6 % · < 3 % rouge'
+    dette: 'Vert < 1 · 1–3 · > 3 rouge', conv: 'Vert > 90 % · 60–90 % · < 60 % rouge', couv: 'Vert > 8× · 3–8× · < 3× rouge',
+    rend: 'Vert 2–5 % · 1–2 % ou 5–7 % · < 1 % ou > 7 % rouge', payout: 'Vert 30–60 % · 60–80 % (ou < 30 %) · > 80 % rouge (sur le cash libre)', fcfy: 'Vert > 6 % · 3–6 % · < 3 % rouge'
   };
 
   /* ---------- analyse complète ----------
@@ -105,15 +105,23 @@
     const epsPts = ser(f, 'annual', 'NetIncomeCommonStockholders', 'NetIncome').map((n) => {
       const s = ser(f, 'annual', 'OrdinarySharesNumber').find((x) => x.d === n.d); return s && s.v > 0 ? { d: n.d, v: n.v / s.v } : null; }).filter(Boolean);
     const gEps = cagr(epsPts);
-    if (per !== null && gEps && gEps.v !== null && gEps.v > 0) { const peg = per / (gEps.v * 100); out.push(mk('peg', 'val', 'PEG', THR.peg, peg, frN(peg, 1) + '×', band(peg, 1, 1.5, false), 'PER ÷ croissance du BPA sur ' + gEps.years + ' ans')); }
-    else out.push(nd('peg', 'val', 'PEG', THR.peg, per === null ? 'PER indisponible' : 'croissance du BPA nulle, négative ou indisponible'));
-
+    /* 3e ratio de valorisation : EV / FCF (le prix payé pour le cash réellement dégagé, moins manipulable que le PEG qui dépend d'une croissance estimée).
+       Banque / assurance : le cash libre n'a pas de sens → cours / valeur comptable (comparé ici à 1 : on paie moins que les fonds propres, ou nettement plus). */
     const netDebt = (() => { const nd0 = lastOf(ser(f, 'annual', 'NetDebt')); if (nd0) return { v: nd0.v, d: nd0.d };
       const d = lastOf(ser(f, 'annual', 'TotalDebt')), c = lastOf(ser(f, 'annual', 'CashCashEquivalentsAndShortTermInvestments', 'CashAndCashEquivalents')); return d && c ? { v: d.v - c.v, d: d.d } : null; })();
     if (mcFin !== null && netDebt && ebitda) {
       if (ebitda.v > 0) { const ev = (mcFin + netDebt.v) / ebitda.v; out.push(mk('evebitda', 'val', 'EV / EBITDA', THR.evebitda, ev, frN(ev, 1) + '×', band(ev, 10, 15, false), 'EBITDA : ' + basisOf(ebitda))); }
       else out.push(mk('evebitda', 'val', 'EV / EBITDA', THR.evebitda, null, 'EBITDA négatif', 'r', basisOf(ebitda)));
     } else out.push(nd('evebitda', 'val', 'EV / EBITDA', THR.evebitda, !ebitda ? 'EBITDA non publié (fréquent pour les banques et assurances)' : 'dette nette ou capitalisation indisponible'));
+
+    if (financial) {
+      const bv = lastOf(ser(f, 'annual', 'StockholdersEquity', 'CommonStockEquity'));
+      if (mcFin !== null && bv && bv.v > 0) { const pb = mcFin / bv.v; out.push(mk('evfcf', 'val', 'Cours / valeur comptable', THR.pb, pb, frN(pb, 2) + '×', band(pb, 1, 1.8, false), 'capitaux propres ' + bv.d.slice(0, 4))); }
+      else out.push(nd('evfcf', 'val', 'Cours / valeur comptable', THR.pb, bv && bv.v <= 0 ? 'capitaux propres négatifs' : 'capitalisation ou capitaux propres indisponibles'));
+    } else if (mcFin !== null && netDebt && fcf) {
+      if (fcf.v > 0) { const r = (mcFin + netDebt.v) / fcf.v; out.push(mk('evfcf', 'val', 'EV / FCF', THR.evfcf, r, frN(r, 1) + '×', band(r, 15, 25, false), 'FCF : ' + basisOf(fcf))); }
+      else out.push(mk('evfcf', 'val', 'EV / FCF', THR.evfcf, null, 'FCF négatif', 'r', basisOf(fcf)));
+    } else out.push(nd('evfcf', 'val', 'EV / FCF', THR.evfcf, !fcf ? 'flux de trésorerie libre indisponible' : 'dette nette ou capitalisation indisponible'));
 
     /* ----- Rentabilité ----- */
     const eq = ser(f, 'annual', 'StockholdersEquity', 'CommonStockEquity');
@@ -150,9 +158,15 @@
       else out.push(mk('dette', 'sol', 'Dette nette / EBITDA', THR.dette, null, 'EBITDA négatif', 'r', ''));
     } else out.push(nd('dette', 'sol', 'Dette nette / EBITDA', THR.dette, !ebitdaA ? 'EBITDA non publié (fréquent pour les banques et assurances)' : 'dette nette indisponible'));
 
-    const ca = lastOf(ser(f, 'annual', 'CurrentAssets')), cl = lastOf(ser(f, 'annual', 'CurrentLiabilities'));
-    if (ca && cl && cl.v > 0) { const r = ca.v / cl.v; out.push(mk('liq', 'sol', 'Current ratio', THR.liq, r, frN(r, 2), band(r, 1.8, 1.2, true), 'exercice ' + ca.d.slice(0, 4))); }
-    else out.push(nd('liq', 'sol', 'Current ratio', THR.liq, 'bilan sans actifs / passifs courants (fréquent pour les banques et assurances)'));
+    /* Qualité des bénéfices : cash libre cumulé ÷ résultat net cumulé sur les derniers exercices communs (jusqu'à 3). Un bénéfice qui ne se transforme pas en cash est suspect. */
+    if (financial) out.push(nd('conv', 'sol', 'Conversion FCF / résultat net', THR.conv, 'flux de trésorerie non significatif pour une banque ou une assurance'));
+    else {
+      const fa = ser(f, 'annual', 'FreeCashFlow'), na = ser(f, 'annual', 'NetIncomeCommonStockholders', 'NetIncome');
+      const both = fa.filter((x) => na.some((y) => y.d === x.d)).slice(-3).map((x) => ({ d: x.d, fcf: x.v, ni: na.find((y) => y.d === x.d).v }));
+      const sf = both.reduce((t, x) => t + x.fcf, 0), sn = both.reduce((t, x) => t + x.ni, 0);
+      if (both.length && sn > 0) { const r = sf / sn * 100; out.push(mk('conv', 'sol', 'Conversion FCF / résultat net', THR.conv, r / 100, frN(r, 0) + ' %', band(r, 90, 60, true), both.length + ' exercice(s) cumulé(s) jusqu\'en ' + both[both.length - 1].d.slice(0, 4))); }
+      else out.push(nd('conv', 'sol', 'Conversion FCF / résultat net', THR.conv, both.length ? 'résultat net cumulé nul ou négatif' : 'flux de trésorerie libre ou résultat net indisponibles'));
+    }
 
     const ie = lastOf(ser(f, 'annual', 'InterestExpense'));
     if (ebit && ie && ie.v > 0) { const r = ebit.v / ie.v; out.push(mk('couv', 'sol', 'Couverture des intérêts', THR.couv, r, frN(r, 1) + '×', band(r, 8, 3, true), 'exercice ' + ebit.d.slice(0, 4) + ', EBIT ÷ charges d\'intérêts')); }
@@ -165,10 +179,21 @@
       out.push(mk('rend', 'div', 'Rendement du dividende', THR.rend, y / 100, frN(y, 1) + ' %', y >= 2 && y <= 5 ? 'g' : (y >= 1 && y < 2) || (y > 5 && y <= 7) ? 'a' : 'r', sum > 0 ? 'dividendes détachés sur 12 mois ÷ cours' : 'aucun dividende détaché sur 12 mois'));
     } else out.push(nd('rend', 'div', 'Rendement du dividende', THR.rend, 'cours ou historique de dividendes indisponible'));
 
-    const dp = latest(f, ['CashDividendsPaid']), niP = (() => { if (dp && dp.ttm) { const t = ser(f, 'ttm', 'NetIncomeCommonStockholders', 'NetIncome').find((x) => x.d === dp.d); if (t) return { v: t.v, d: t.d, ttm: true }; } return niA ? { v: niA.v, d: niA.d, ttm: false } : null; })();
-    const dpA = lastOf(ser(f, 'annual', 'CashDividendsPaid')), dpUse = dp && dp.ttm && niP && niP.ttm ? dp : (dpA ? { v: dpA.v, d: dpA.d, ttm: false } : null), niUse = dpUse && !dpUse.ttm && niA ? { v: niA.v, d: niA.d, ttm: false } : niP;
-    if (dpUse && niUse && niUse.v > 0) { const p = Math.abs(dpUse.v) / niUse.v * 100; out.push(mk('payout', 'div', 'Payout ratio', THR.payout, p / 100, frN(p, 0) + ' %', p >= 30 && p <= 60 ? 'g' : p < 30 || p <= 80 ? 'a' : 'r', 'dividendes versés ÷ résultat net, ' + basisOf(dpUse))); }
-    else out.push(nd('payout', 'div', 'Payout ratio', THR.payout, niUse && niUse.v <= 0 ? 'résultat net négatif' : 'dividendes versés indisponibles'));
+    /* Distribution : dividendes versés ÷ cash libre (c'est le cash qui paie le dividende). Banque / assurance, ou FCF indisponible : repli sur le résultat net. */
+    const dp = latest(f, ['CashDividendsPaid']), dpA = lastOf(ser(f, 'annual', 'CashDividendsPaid'));
+    const bandP = (p) => (p >= 30 && p <= 60 ? 'g' : p < 30 || p <= 80 ? 'a' : 'r');
+    const fcfT = (x) => { if (!x || !fcf) return null; if (x.ttm === fcf.ttm && x.d === fcf.d) return fcf; const a = ser(f, 'annual', 'FreeCashFlow').find((y) => y.d === x.d); return a ? { v: a.v, d: a.d, ttm: false } : null; };
+    const dpUse = dp && dp.ttm && fcf && fcf.ttm && fcf.d === dp.d ? dp : (dpA ? { v: dpA.v, d: dpA.d, ttm: false } : dp);
+    const fcfUse = !financial && dpUse ? fcfT(dpUse) : null;
+    if (dpUse && fcfUse) {
+      if (fcfUse.v > 0) { const p = Math.abs(dpUse.v) / fcfUse.v * 100; out.push(mk('payout', 'div', 'Distribution / FCF', THR.payout, p / 100, frN(p, 0) + ' %', bandP(p), 'dividendes versés ÷ flux de trésorerie libre, ' + basisOf(dpUse))); }
+      else out.push(mk('payout', 'div', 'Distribution / FCF', THR.payout, null, Math.abs(dpUse.v) > 0 ? 'FCF négatif' : 'FCF négatif, pas de dividende', Math.abs(dpUse.v) > 0 ? 'r' : null, basisOf(dpUse)));
+    } else {
+      const niP = (() => { if (dp && dp.ttm) { const t = ser(f, 'ttm', 'NetIncomeCommonStockholders', 'NetIncome').find((x) => x.d === dp.d); if (t) return { v: t.v, d: t.d, ttm: true }; } return niA ? { v: niA.v, d: niA.d, ttm: false } : null; })();
+      const dpB = dp && dp.ttm && niP && niP.ttm ? dp : (dpA ? { v: dpA.v, d: dpA.d, ttm: false } : null), niUse = dpB && !dpB.ttm && niA ? { v: niA.v, d: niA.d, ttm: false } : niP;
+      if (dpB && niUse && niUse.v > 0) { const p = Math.abs(dpB.v) / niUse.v * 100; out.push(mk('payout', 'div', 'Distribution / résultat net', THR.payout.replace(' (sur le cash libre)', ''), p / 100, frN(p, 0) + ' %', bandP(p), 'dividendes versés ÷ résultat net, ' + basisOf(dpB))); }
+      else out.push(nd('payout', 'div', 'Distribution / résultat net', THR.payout.replace(' (sur le cash libre)', ''), niUse && niUse.v <= 0 ? 'résultat net négatif' : 'dividendes versés indisponibles'));
+    }
 
     if (financial) out.push(nd('fcfy', 'div', 'FCF yield', THR.fcfy, 'flux de trésorerie non significatif pour une banque ou une assurance'));
     else if (fcf && mcFin !== null && mcFin > 0) { const y = fcf.v / mcFin * 100; out.push(mk('fcfy', 'div', 'FCF yield', THR.fcfy, y / 100, frN(y, 1) + ' %', band(y, 6, 3, true), 'flux de trésorerie libre : ' + basisOf(fcf) + ' ÷ capitalisation')); }

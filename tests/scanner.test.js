@@ -20,17 +20,17 @@ const near = (x, y, e, msg) => assert.ok(Math.abs(x - y) <= (e || 1e-6), (msg ||
   assert.strictEqual(a.total, 15); assert.strictEqual(a.available, 15);
   near(r.per.v, 10e9 / 1.1e9, 1e-6, 'PER'); assert.strictEqual(r.per.s, 'g');
   near(r.evebitda.v, 11 / 2.2, 1e-6, 'EV/EBITDA'); assert.strictEqual(r.evebitda.s, 'g');
-  assert.strictEqual(r.peg.s, 'g');
+  near(r.evfcf.v, 11 / 0.8, 1e-6, 'EV/FCF'); assert.strictEqual(r.evfcf.s, 'g'); assert.strictEqual(r.evfcf.name, 'EV / FCF');
   near(r.roe.v, 1.1 / 10.5, 1e-6, 'ROE moyen sur 2 exercices'); assert.strictEqual(r.roe.s, 'r');
   near(r.roic.v, 1.65 * 0.75 / 15, 1e-6, 'ROIC'); assert.strictEqual(r.roic.s, 'r');
   near(r.marge.v, 0.1, 1e-6); assert.strictEqual(r.marge.s, 'a', 'marge exactement 10 % : jaune (12 / 10–20 / 20)');
   near(r.ca.v, Math.pow(11 / 8, 1 / 3) - 1, 1e-6, 'CA'); assert.strictEqual(r.ca.s, 'g');
   assert.strictEqual(r.fcf.s, 'g');
   near(r.dette.v, 1 / 2.2, 1e-6); assert.strictEqual(r.dette.s, 'g');
-  near(r.liq.v, 5 / 3, 1e-6); assert.strictEqual(r.liq.s, 'a', '1,67 : entre 1,2 et 1,8');
+  near(r.conv.v, 2.1 / 3.0, 1e-6, 'conversion : FCF cumulé 3 ans ÷ résultat net cumulé 3 ans'); assert.strictEqual(r.conv.s, 'a', '70 % : entre 60 et 90');
   near(r.couv.v, 11, 1e-6); assert.strictEqual(r.couv.s, 'g');
   near(r.rend.v, 0.03, 1e-6, 'rendement : seuls les dividendes des 12 derniers mois comptent'); assert.strictEqual(r.rend.s, 'g');
-  near(r.payout.v, 0.4 / 1.1, 1e-6); assert.strictEqual(r.payout.s, 'g');
+  near(r.payout.v, 0.4 / 0.8, 1e-6, 'distribution sur le cash libre'); assert.strictEqual(r.payout.s, 'g'); assert.strictEqual(r.payout.name, 'Distribution / FCF');
   near(r.fcfy.v, 0.08, 1e-6); assert.strictEqual(r.fcfy.s, 'g');
   assert.ok(a.score > 0 && a.score <= 10 && a.verdict); assert.strictEqual(a.counts.g + a.counts.a + a.counts.r, 15);
 }
@@ -45,15 +45,17 @@ const near = (x, y, e, msg) => assert.ok(Math.abs(x - y) <= (e || 1e-6), (msg ||
   assert.strictEqual(byKey(S.analyze(f, Q())).per.s, 'a');
   f.annual.NetIncome = yrs([0.8e9, 0.9e9, 1.0e9, 0.3996e9]); assert.strictEqual(byKey(S.analyze(f, Q())).per.s, 'r');
 }
-{ // perte : PER rouge « perte », PEG et croissance du BPA non significatifs, jamais de faux chiffre
+{ // perte : PER rouge « perte », croissance du BPA non significative, jamais de faux chiffre ; la distribution se mesure sur le cash libre
   const f = base(); f.annual.NetIncome = yrs([0.8e9, 0.9e9, 0.2e9, -0.3e9]); const r = byKey(S.analyze(f, Q()));
-  assert.strictEqual(r.per.text, 'perte'); assert.strictEqual(r.per.s, 'r'); assert.strictEqual(r.peg.s, null); assert.strictEqual(r.bpa.s, null); assert.strictEqual(r.marge.s, 'r'); assert.strictEqual(r.payout.s, null);
+  assert.strictEqual(r.per.text, 'perte'); assert.strictEqual(r.per.s, 'r'); assert.strictEqual(r.bpa.s, null); assert.strictEqual(r.marge.s, 'r'); assert.strictEqual(r.payout.s, 'g'); const g3 = base(); g3.annual.NetIncome = yrs([0.8e9, -0.5e9, -0.6e9, -0.7e9]); assert.strictEqual(byKey(S.analyze(g3, Q())).conv.s, null, 'résultat net cumulé négatif : conversion non significative');
+  const g2 = base(); g2.annual.FreeCashFlow = yrs([0.5e9, 0.4e9, -0.1e9, -0.2e9]); const r2 = byKey(S.analyze(g2, Q()));
+  assert.strictEqual(r2.evfcf.text, 'FCF négatif'); assert.strictEqual(r2.evfcf.s, 'r'); assert.strictEqual(r2.payout.text, 'FCF négatif'); assert.strictEqual(r2.payout.s, 'r', 'dividende versé alors que le cash libre est négatif');
 }
 { // 12 mois glissants plus récents : utilisés pour PER / FCF yield / payout (même base), exercice pour les autres
   const f = base(); f.ttm = { NetIncome: [{ d: '2026-03-31', v: 2e9 }], FreeCashFlow: [{ d: '2026-03-31', v: 1.2e9 }], CashDividendsPaid: [{ d: '2026-03-31', v: -0.6e9 }], NormalizedEBITDA: [{ d: '2026-03-31', v: 2.5e9 }] };
   const r = byKey(S.analyze(f, Q()));
   near(r.per.v, 5, 1e-6); assert.ok(/12 mois à fin mars 2026/.test(r.per.basis));
-  near(r.fcfy.v, 0.12, 1e-6); near(r.payout.v, 0.3, 1e-6); near(r.evebitda.v, 11 / 2.5, 1e-6);
+  near(r.fcfy.v, 0.12, 1e-6); near(r.payout.v, 0.5, 1e-6); near(r.evebitda.v, 11 / 2.5, 1e-6);
   near(r.roe.v, 1.1 / 10.5, 1e-6, 'ROE reste sur l\'exercice');
   const g = base(); g.ttm = { NetIncome: [{ d: '2025-03-31', v: 9e9 }] }; near(byKey(S.analyze(g, Q())).per.v, 10e9 / 1.1e9, 1e-6, 'un TTM plus ancien que l\'exercice est ignoré');
 }
@@ -69,9 +71,11 @@ const near = (x, y, e, msg) => assert.ok(Math.abs(x - y) <= (e || 1e-6), (msg ||
 { // banque : ni EBITDA ni actifs courants → ratios non significatifs écartés, note recalculée sur les ratios disponibles
   const f = base(); ['NormalizedEBITDA', 'CurrentAssets', 'CurrentLiabilities', 'InvestedCapital', 'InterestExpense', 'NetDebt'].forEach((k) => delete f.annual[k]);
   const a = S.analyze(f, Q()), r = byKey(a);
-  ['evebitda', 'roic', 'dette', 'liq', 'couv', 'fcf', 'fcfy'].forEach((k) => assert.strictEqual(r[k].s, null, k + ' doit être n/d'));
+  ['evebitda', 'roic', 'dette', 'conv', 'couv', 'fcf', 'fcfy'].forEach((k) => assert.strictEqual(r[k].s, null, k + ' doit être n/d'));
   assert.ok(a.notes.some((n) => /Établissement financier/.test(n))); assert.ok(a.available >= 7 && a.available < 15); assert.ok(a.score !== null);
   assert.ok(r.dette.why && /EBITDA/.test(r.dette.why), 'raison affichée');
+  near(r.evfcf.v, 10 / 11, 1e-6, 'banque : cours / valeur comptable à la place de EV/FCF'); assert.strictEqual(r.evfcf.s, 'g'); assert.strictEqual(r.evfcf.name, 'Cours / valeur comptable');
+  near(r.payout.v, 0.4 / 1.1, 1e-6, 'banque : distribution sur le résultat net (pas de cash libre significatif)'); assert.strictEqual(r.payout.name, 'Distribution / résultat net');
 }
 { // données insuffisantes : aucune note
   const a = S.analyze({ currency: 'EUR', annual: { NetIncome: yrs([1e9, 1e9, 1e9, 1e9]), OrdinarySharesNumber: yrs([1e8, 1e8, 1e8, 1e8]) }, ttm: {} }, Q());
