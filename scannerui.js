@@ -78,6 +78,16 @@ function scanRatioHtml(r) {
     '<div class="scn-rval' + (r.s ? '' : ' nd') + '">' + esc(r.text) + '</div><div class="scn-pill ' + (r.s || 'n') + '">' + (r.s ? SCAN_LABEL[r.s] : 'n/d') + '</div></div>';
 }
 /* Jauge 0–10 avec repère : réutilisée par la fiche, la page Scanner et le bandeau du portefeuille. */
+/* Deux notes lisibles d'un coup d'œil : PRIX (est-ce cher ?) et QUALITÉ (entreprise rentable, en croissance, solide ?). Une entreprise peut être excellente et chère, ou médiocre et bradée. */
+function scanSubHtml(a) {
+  const one = (label, hint, v) => { const t = v === null || v === undefined ? null : Scanner.tone(v), col = t === 'g' ? 'var(--income)' : t === 'a' ? '#c9a227' : t === 'r' ? 'var(--danger)' : 'var(--faint)';
+    return '<div class="scn-sub" title="' + esc(hint) + '"><span>' + label + '</span><div class="tr"><i style="width:' + (v === null || v === undefined ? 0 : v * 10) + '%;background:' + col + '"></i></div><b style="color:' + col + '">' + (v === null || v === undefined ? 'n/d' : scanFmt(v)) + '</b></div>'; };
+  return '<div class="scn-subs">' + one('Prix', 'Valorisation (PER, EV/EBITDA, EV/FCF, rendement du cash libre) : 10 = très bon marché', a.priceScore) + one('Qualité', 'Rentabilité, croissance, solidité financière, dividende : 10 = entreprise très solide', a.quality) + '</div>';
+}
+function scanCapsHtml(a) {
+  return a.capped && a.caps.length ? '<div class="scn-cap" role="note"><b>Note plafonnée à 5/10</b> (calculée : ' + esc(scanFmt(a.rawScore)) + ') — un point faible grave ne se compense pas par la moyenne :<ul>' + a.caps.map((c) => '<li>' + esc(c.msg) + '</li>').join('') + '</ul></div>'
+    : a.caps && a.caps.length ? '<div class="scn-cap" role="note"><b>Point de vigilance</b> (note déjà ≤ 5, aucun plafond appliqué) :<ul>' + a.caps.map((c) => '<li>' + esc(c.msg) + '</li>').join('') + '</ul></div>' : '';
+}
 function scanGaugeHtml(score) {
   return '<div class="scn-scale"><div class="bar"><i style="left:' + (score * 10) + '%"></i></div><div class="lab"><span>0 · Prix exagéré</span><span>5 · Prix juste</span><span>10 · Très bon marché</span></div></div>';
 }
@@ -97,18 +107,18 @@ function scanResultHtml(c, a, o) {
   const priceAt = o.priceAt || q.priceAt;
   return (o.banner || '') + '<section class="card card-pad scn-company"><div class="scn-top"><div><h2>' + esc(q.name) + '</h2><div class="scn-meta">' + esc(q.symbol) + (q.exchange ? ' · ' + esc(q.exchange) : '') + ' · cours en ' + esc(pc) + (fc && fc !== pc ? ' · comptes en ' + esc(fc) : '') + '</div></div>' +
     '<div class="scn-price"><b>' + esc(fmtMoney(px.price, pc || 'EUR')) + '</b><span>' + (priceAt ? 'Dernier cours · ' + esc(fmtDate(priceAt.slice(0, 10))) : '') + '</span></div></div>' +
-    '<div class="scn-hero">' + ring + '<div class="scn-verdict">' + verdict + counts + '</div></div>' +
+    '<div class="scn-hero">' + ring + '<div class="scn-verdict">' + verdict + scanSubHtml(a) + counts + '</div></div>' + scanCapsHtml(a) +
     '<div class="btn-row scn-actions">' + (o.actions || '') + '<span class="scn-age">Comptes récupérés le ' + esc(fmtDateTime(c.at)) + (scanIsOld(c) ? ' · <b>plus de 24 h</b>' : '') + '</span></div></section>' +
     a.groups.map((g, i) => '<section class="card scn-group"><div class="scn-ghead"><h3><span class="num">' + (i + 1) + '</span>' + esc(g.name) + '</h3><span class="scn-w">' + g.weight + ' % de la note</span></div>' + g.ratios.map(scanRatioHtml).join('') + '</section>').join('') +
     '<div class="scn-legend"><span><i style="background:var(--income)"></i><b>Vert — Bon</b> dans la zone saine</span><span><i style="background:var(--warn)"></i><b>Jaune — Moyen</b> acceptable, à surveiller</span><span><i style="background:var(--danger)"></i><b>Rouge — Mauvais</b> hors zone</span></div>' +
-    '<div class="scn-note"><b>À garder en tête :</b> la note juge le prix par rapport aux comptes, pas la qualité de l\'entreprise. Seuils par défaut, non ajustés par secteur (un PER de 25 n\'a pas le même sens en technologie qu\'en industrie). ' +
+    '<div class="scn-note"><b>À garder en tête :</b> la note globale est surtout une note de prix ; la note « Qualité » complète le tableau (une excellente entreprise peut être chère, une médiocre bradée). Elle ne tient pas compte du secteur, de la concurrence ni de l\'avenir : seuils par défaut, non ajustés par secteur (un PER de 25 n\'a pas le même sens en technologie qu\'en industrie). ' +
     'Données : comptes publiés via Yahoo Finance, parfois incomplets ou en retard ; capitalisation estimée à partir du nombre d\'actions du dernier bilan. Outil de tri, pas un conseil d\'achat.' +
     (a.notes.length ? '<ul>' + a.notes.map((n) => '<li>' + esc(n) + '</li>').join('') + '</ul>' : '') + '</div>';
 }
 function scanMethodHtml() {
   const W = Scanner.WEIGHTS, rows = Scanner.GROUPS.map((g) => '<div class="scn-wrow"><span>' + esc(g.name.replace(' · 3 ans', '')) + '</span><div class="wbar"><i style="width:' + (W[g.key] * 2.5) + '%"></i></div><b>' + W[g.key] + ' %</b></div>').join('');
   return '<details class="card card-pad scn-method"><summary>Comment ça marche</summary>' +
-    '<p>Pour chaque titre : (1) vous tapez le ticker, (2) l\'application récupère bilans, résultats et flux de trésorerie, (3) les 15 ratios sont calculés et comparés à leurs seuils — vert = 2 points, jaune = 1, rouge = 0 —, (4) les points sont pondérés par groupe et ramenés sur 10. Les ratios indisponibles (« n/d ») sont exclus et les poids rééquilibrés ; sous 7 ratios disponibles, aucune note n\'est donnée.</p>' +
+    '<p>Pour chaque titre : (1) vous tapez le ticker, (2) l\'application récupère bilans, résultats et flux de trésorerie, (3) les 15 ratios sont calculés et comparés à leurs seuils — vert = 2 points, jaune = 1, rouge = 0 —, (4) les points sont pondérés par groupe et ramenés sur 10. En plus de la note globale, une note « Prix » et une note « Qualité » sont affichées séparément ; et un point faible grave (dette nette supérieure à 4× l\'EBITDA, intérêts couverts moins de 2 fois, cash libre cumulé négatif sur 3 ans) plafonne la note à 5/10. Les ratios indisponibles (« n/d ») sont exclus et les poids rééquilibrés ; sous 7 ratios disponibles, aucune note n\'est donnée.</p>' +
     '<h4>Pondération</h4><div class="scn-weights">' + rows + '</div>' +
     '<h4>Lecture de la note</h4><table class="scn-scale-t"><tr><td style="color:var(--income)">9 – 10</td><td><b>Très bon marché</b> — nettement sous ce que les comptes justifient.</td></tr><tr><td style="color:var(--income)">7 – 8,9</td><td><b>Bon marché</b> — prix attractif par rapport aux fondamentaux.</td></tr><tr><td style="color:#c9a227">5 – 6,9</td><td><b>Prix juste</b> — ni décote ni prime excessive.</td></tr><tr><td style="color:var(--warn)">3 – 4,9</td><td><b>Cher</b> — le prix intègre déjà beaucoup d\'attentes.</td></tr><tr><td style="color:var(--danger)">0 – 2,9</td><td><b>Très cher / exagéré</b> — prix déconnecté des comptes actuels.</td></tr></table></details>';
 }

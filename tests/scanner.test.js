@@ -99,4 +99,20 @@ const near = (x, y, e, msg) => assert.ok(Math.abs(x - y) <= (e || 1e-6), (msg ||
   const none = S.portfolioStats([{ name: 'X', score: null, value: 10 }]); assert.strictEqual(none.weighted, null); assert.strictEqual(none.simple, null); assert.strictEqual(S.portfolioStats([]).total, 0);
   [[7, 'g'], [6.9, 'a'], [5, 'a'], [4.9, 'r'], [0, 'r'], [10, 'g']].forEach(([x, t]) => assert.strictEqual(S.tone(x), t, x + ' → ' + t)); assert.strictEqual(S.tone(null), null);
 }
+{ // deux notes (Prix / Qualité) et plafonds de risque
+  const a = S.analyze(base(), Q());
+  assert.strictEqual(a.priceScore, 10, 'prix : 4 ratios verts'); near(a.quality, 6.4, 1e-9, 'qualité : moyenne pondérée 20/15/15/10 des groupes hors valorisation'); assert.strictEqual(a.caps.length, 0); assert.strictEqual(a.capped, false);
+  const cap = (mut) => { const f = base(); mut(f); return S.analyze(f, Q()); };
+  let c = cap((f) => { f.annual.NetDebt = yrs([12e9, 12e9, 12e9, 12e9]); });
+  assert.ok(c.caps.some((x) => x.key === 'dette'), 'dette nette / EBITDA > 4 : plafond'); assert.ok(c.score <= 5, 'note plafonnée à 5'); assert.strictEqual(c.capped, c.rawScore > 5);
+  c = cap((f) => { f.annual.InterestExpense = yrs([1e9, 1e9, 1e9, 1e9]); }); assert.ok(c.caps.some((x) => x.key === 'couv'), 'couverture < 2 : plafond'); assert.ok(c.rawScore > 5); assert.strictEqual(c.score, 5); assert.ok(c.capped); assert.ok(c.notes.some((n) => /plafonnée à 5\/10 \(calculée : 7,3\)/.test(n)));
+  c = cap((f) => { f.annual.FreeCashFlow = yrs([0.5e9, -0.4e9, -0.5e9, -0.6e9]); }); assert.ok(c.caps.some((x) => x.key === 'fcf'), 'cash libre cumulé négatif : plafond'); assert.ok(c.score <= 5 && c.quality <= 5);
+  // une très bonne note est bien ramenée à 5 (jamais compensée par le reste)
+  const g = base(); g.annual.NetDebt = yrs([12e9, 12e9, 12e9, 12e9]); g.annual.NormalizedEBITDA = yrs([2.0e9, 2.2e9, 2.4e9, 2.6e9]); const hi = S.analyze(g, Q({ price: 20 }));
+  assert.ok(hi.rawScore > 5 ? hi.score === 5 && hi.capped : true, 'plafond appliqué quand la note calculée dépasse 5');
+  // banque : pas de plafond fondé sur le cash libre
+  const b = base(); ['NormalizedEBITDA', 'CurrentAssets', 'CurrentLiabilities', 'InvestedCapital', 'InterestExpense', 'NetDebt'].forEach((k) => delete b.annual[k]); b.annual.FreeCashFlow = yrs([-1e9, -1e9, -1e9, -1e9]);
+  assert.strictEqual(S.analyze(b, Q()).caps.length, 0, 'banque : le cash libre négatif n\'est pas un signal');
+}
+
 console.log('ok   scanner : 15 ratios et seuils, note pondérée, TTM, devises (CHF/USD), banques, données manquantes (n/d), verdicts, lecture Yahoo');

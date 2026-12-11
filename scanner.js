@@ -208,11 +208,31 @@
       return { key: g.key, name: g.name, weight: WEIGHTS[g.key], ratios: rs, score, available: ok.length };
     });
     const valOk = groups[0].available > 0;
-    const score = avail >= MIN_RATIOS && valOk && wsum > 0 ? Math.round(total / wsum * 10 * 10) / 10 : null;
+    let score = avail >= MIN_RATIOS && valOk && wsum > 0 ? Math.round(total / wsum * 10 * 10) / 10 : null;
     if (score === null) notes.push('Note non calculée : ' + avail + ' ratio(s) disponible(s) sur 15 (minimum ' + MIN_RATIOS + ', dont au moins un de valorisation).');
     else if (avail < 15) notes.push('Note calculée sur ' + avail + ' ratios disponibles sur 15 (les « n/d » sont exclus ; les poids des groupes restants sont rééquilibrés).');
+
+    /* ----- deux notes : PRIX (est-ce cher ?) et QUALITÉ (est-ce une bonne entreprise, solide ?) -----
+       Prix = valorisation + rendement du cash libre ; Qualité = rentabilité, croissance, solidité, dividende (poids relatifs 20/15/15/10 des groupes). Notes /10, jamais devinées : « n/d » sous 2 ou 4 ratios. */
+    const pts = (rs) => rs.filter((r) => r.s).map((r) => pointsOf[r.s]);
+    const priceRs = out.filter((r) => r.group === 'val' || r.key === 'fcfy'), pp = pts(priceRs);
+    const priceScore = pp.length >= 2 ? Math.round(pp.reduce((x, y) => x + y, 0) / (pp.length * 2) * 100) / 10 : null;
+    let qt = 0, qw = 0, qn = 0;
+    ['rent', 'crois', 'sol', 'div'].forEach((k) => { const q2 = pts(out.filter((r) => r.group === k && r.key !== 'fcfy')); if (q2.length) { qt += q2.reduce((x, y) => x + y, 0) / (q2.length * 2) * WEIGHTS[k]; qw += WEIGHTS[k]; qn += q2.length; } });
+    const quality = qn >= 4 && qw > 0 ? Math.round(qt / qw * 100) / 10 : null;
+
+    /* ----- plafonds de risque : un point faible grave ne doit pas être « compensé » par la moyenne ----- */
+    const caps = [], byK = {}; out.forEach((r) => { byK[r.key] = r; });
+    if (byK.dette && byK.dette.v !== null && byK.dette.v > 4) caps.push({ key: 'dette', msg: 'Endettement élevé : dette nette / EBITDA de ' + frN(byK.dette.v, 1) + '× (plafond au-delà de 4×).' });
+    if (byK.dette && byK.dette.v === null && byK.dette.text === 'EBITDA négatif') caps.push({ key: 'dette', msg: 'EBITDA négatif : l\'activité ne couvre pas ses charges d\'exploitation.' });
+    if (byK.couv && byK.couv.v !== null && byK.couv.v < 2) caps.push({ key: 'couv', msg: 'Intérêts mal couverts : l\'EBIT ne couvre que ' + frN(byK.couv.v, 1) + '× les charges d\'intérêts (plafond sous 2×).' });
+    if (!financial) { const fa = ser(f, 'annual', 'FreeCashFlow').slice(-3); if (fa.length >= 2 && fa.reduce((x, y) => x + y.v, 0) <= 0) caps.push({ key: 'fcf', msg: 'Cash libre cumulé négatif sur les ' + fa.length + ' derniers exercices : l\'entreprise consomme du cash.' }); }
+    const CAP = 5;
+    const rawScore = score;
+    if (score !== null && caps.length && score > CAP) { score = CAP; notes.push('Note plafonnée à ' + CAP + '/10 (calculée : ' + frN(rawScore, 1) + ') : ' + caps.map((c) => c.msg).join(' ')); }
+    const capQ = quality !== null && caps.length && quality > CAP ? CAP : quality;
     const counts = { g: 0, a: 0, r: 0 }; out.forEach((r) => { if (r.s) counts[r.s]++; });
-    return { score, verdict: score === null ? null : verdictFor(score), groups, counts, available: avail, total: out.length, notes, currencies: { price: pc, accounts: fc }, mcFin, per };
+    return { score, rawScore, priceScore, quality: capQ, caps, capped: score !== rawScore, verdict: score === null ? null : verdictFor(score), groups, counts, available: avail, total: out.length, notes, currencies: { price: pc, accounts: fc }, mcFin, per };
   }
 
   function verdictFor(s) {

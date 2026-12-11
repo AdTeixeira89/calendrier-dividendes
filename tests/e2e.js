@@ -720,6 +720,7 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     const per = await p.locator('.scn-ratio', { hasText: 'PER' }).first().innerText(); ok(/28,5×/.test(per), 'PER = 190 $ × 15 Md / 100 Md = 28,5 : ' + per);
     const sc = (await p.locator('.scn-ring .mid b').innerText()).trim(); ok(/^\d(,\d)?$|^10$/.test(sc), 'note sur 10 : ' + sc); ok(await p.locator('.scn-verdict h3').innerText(), 'verdict');
     ok(/Apple/.test(await p.locator('.scn-company h2').innerText()), 'nom de la société');
+    eq(await p.locator('.scn-sub').count(), 2, 'deux notes : Prix et Qualité'); ok(/Prix/.test(await p.locator('.scn-sub').nth(0).innerText()) && /Qualité/.test(await p.locator('.scn-sub').nth(1).innerText()) && /\d/.test(await p.locator('.scn-sub b').nth(1).innerText()), 'notes Prix et Qualité chiffrées');
     ok(await p.locator('.scn-pill.g').count() > 0 && await p.locator('.scn-pill.r').count() > 0, 'pastilles vertes et rouges');
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/scanner.png', fullPage: true });
     const dd = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); ok(dd <= 1, 'pas de défilement horizontal : ' + dd);
