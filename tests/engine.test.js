@@ -394,6 +394,28 @@ console.log(n + ' tests passed');
     assert.deepStrictEqual([E.cashTotals(st, 'p2').amount, E.cashTotals(st, 'p2').included], [500, 0], 'case non cochée : hors valeur'); assert.deepStrictEqual(E.cashTotals(st, 'p3'), { amount: 0, included: 0, monthly: 0, count: 0 });
     assert.strictEqual(E.unrealized(st, (x) => x, null).gain, 200, 'plus-value inchangée : les liquidités n\'y comptent jamais');
   });
+  t('liquidités : versement mensuel ajouté chaque mois au jour choisi (sans rattrapage), achats saisis déduits, jamais sous 0, suppression d\'un achat = liquidités rendues', () => {
+    const mkSt = (cash, txs) => ({ holdings: [hh({ id: 'g1', account: 'giro' })], archive: [], transactions: txs || [], accounts: [{ id: 'giro', name: 'Giro', cash }] });
+    const bal = (st, today) => E.cashBalance(st, st.accounts[0], today);
+    // saisi le 10/09 : 1 000 €, 500 €/mois le 4 : versements les 4/10, 4/11, 4/12 (pas le 4/09, antérieur)
+    const st = mkSt({ amount: 1000, asOf: '2026-09-10', asOfAt: '2026-09-10T08:00:00.000Z', monthly: 500, monthlyDay: 4, monthlyFrom: '2026-09-10' });
+    let b = bal(st, '2026-12-14'); assert.deepStrictEqual([b.base, b.depositsN, b.deposits, b.amount, b.next], [1000, 3, 1500, 2500, '2027-01-04']);
+    assert.strictEqual(bal(st, '2026-12-03').depositsN, 2, 'le 3 décembre : pas encore le versement du 4'); assert.strictEqual(bal(st, '2026-12-04').depositsN, 3, 'le jour même : versé');
+    // versement saisi après le montant : compté seulement à partir de monthlyFrom (jamais rétroactif)
+    const st2 = mkSt({ amount: 1000, asOf: '2026-09-10', asOfAt: '2026-09-10T08:00:00.000Z', monthly: 500, monthlyDay: 4, monthlyFrom: '2026-12-14' }); assert.strictEqual(bal(st2, '2026-12-14').depositsN, 0); assert.strictEqual(bal(st2, '2027-01-04').depositsN, 1);
+    // jour 31 : dernier jour des mois courts
+    const st3 = mkSt({ monthly: 100, monthlyDay: 31, monthlyFrom: '2026-02-01' }); assert.strictEqual(bal(st3, '2026-02-27').depositsN, 0); assert.strictEqual(bal(st3, '2026-02-28').depositsN, 1, '28 février = fin de mois'); assert.strictEqual(bal(st3, '2026-04-30').depositsN, 3);
+    // achat saisi après la saisie des liquidités : déduit (prix × quantité + frais, en devise de base) ; antérieur à la saisie : ignoré
+    const tx = (id, cashBase, cashAt) => ({ id, holdingId: 'g1', type: 'buy', date: '2026-11-20', qty: 1, price: 1, cashBase, cashAt });
+    const st4 = mkSt(st.accounts[0].cash, [tx('a', 301.5, '2026-11-20T10:00:00.000Z'), tx('b', 999, '2026-09-01T10:00:00.000Z')]);
+    b = bal(st4, '2026-12-14'); assert.deepStrictEqual([b.spent, b.spentN, b.amount], [301.5, 1, 2198.5], 'seul l\'achat enregistré après la saisie est déduit');
+    st4.transactions = st4.transactions.filter((x) => x.id !== 'a'); assert.strictEqual(bal(st4, '2026-12-14').amount, 2500, 'achat supprimé : liquidités rendues');
+    // solde insuffisant : ramené à 0, manque signalé
+    const st5 = mkSt({ amount: 100, asOf: '2026-09-10', asOfAt: '2026-09-10T08:00:00.000Z' }, [tx('c', 250, '2026-11-20T10:00:00.000Z')]); b = bal(st5, '2026-12-14'); assert.deepStrictEqual([b.amount, b.short], [0, 150]);
+    // achat d'une autre position (autre portefeuille) : sans effet
+    const st6 = mkSt({ amount: 1000, asOf: '2026-09-10', asOfAt: '2026-09-10T08:00:00.000Z' }, [Object.assign(tx('d', 400, '2026-11-20T10:00:00.000Z'), { holdingId: 'autre' })]); assert.strictEqual(bal(st6, '2026-12-14').amount, 1000);
+    assert.strictEqual(E.cashTotals(st, 'all', '2026-12-14').amount, 2500, 'les totaux utilisent le solde calculé');
+  });
   t('TRI (XIRR) : rendement annualisé pondéré par les flux ; « données insuffisantes » sans historique d\'un an, avec positions rétrospectives ou cours manquants', () => {
     const mkHist = (flows, last, partial, allTx) => ({ empty: false, allTx: allTx !== false, flows, points: [{ date: '2024-01-01', value: 0, partial: false }, { date: '2026-01-01', value: last, partial: !!partial }], coverage: { retro: [] } });
     const ref = new Date(2026, 0, 1);

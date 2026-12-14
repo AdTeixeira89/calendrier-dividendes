@@ -842,6 +842,8 @@ function importBackup(file) {
 let appStarted = false;
 function startApp() {
   hideAuth();
+  /* Versement mensuel déjà saisi avant l'arrivée du calcul automatique : compté à partir d'aujourd'hui (jamais de rattrapage inventé), date enregistrée une fois pour toutes. */
+  { let ch = false; (state.accounts || []).forEach((ac) => { if (ac && ac.cash && Number(ac.cash.monthly) > 0 && !ac.cash.monthlyFrom) { ac.cash.monthlyFrom = todayISO(); ch = true; } }); if (ch) saveState(); }
   if (!appStarted) {
     appStarted = true;
     buildShell();

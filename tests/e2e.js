@@ -2321,6 +2321,26 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     await p.evaluate(() => go('settings')); await p.waitForSelector('.cash-row .cs-inc'); await p.check('.cash-row .cs-inc'); await p.evaluate(() => go('home')); await p.waitForTimeout(300);
     ok(/^2500/.test(await hero()) && /comptées dans la valeur/.test(await p.locator('.hero-ind .ind:nth-child(2)').getAttribute('data-tip')), 'case cochée : 1 000 + 1 500 = 2 500 € : ' + await hero());
   });
+  await test('liquidités : le versement mensuel s\'ajoute au jour choisi, un achat saisi (prix × quantité + frais) est déduit du solde, supprimer l\'achat rend les liquidités, solde jamais négatif', async () => {
+    const iso = (d) => d.toISOString().slice(0, 10), back = new Date(Date.now() - 75 * 86400000), at = back.toISOString();
+    const seed = SEED(0); seed.holdings = [{ id: 'k', ticker: 'KO', displayTicker: 'KO', name: 'Coca', type: 'stock', instrumentType: 'EQUITY', currency: 'EUR', quantity: 10, avgCost: 50, price: 100, account: 'main', logo: null, source: 'manual', addedAt: '2025-01-01', dividend: { none: true } }];
+    seed.accounts = [{ id: 'main', name: 'Giro', cash: { amount: 1000, asOf: iso(back), asOfAt: at, monthly: 500, monthlyDay: 4, monthlyFrom: iso(back), include: false } }];
+    const p = await device({ guest: true, seed, viewport: { width: 1000, height: 1100 } }); await p.open(); await p.waitForTimeout(400);
+    const bal = () => p.evaluate(() => { const b = Engine.cashBalance(state, state.accounts[0], todayISO()); return [b.depositsN, b.amount, b.spent]; });
+    let [n, amount, spent] = await bal(); ok(n >= 2 && n <= 3, 'versements du 4 de chaque mois comptés depuis la saisie : ' + n); eq(amount, 1000 + 500 * n, 'solde = 1 000 + versements'); eq(spent, 0);
+    await p.evaluate(() => go('settings')); await p.waitForSelector('.cash-det[open]');           // déjà ouvert : des liquidités sont suivies
+    eq(await p.inputValue('.cash-row .cs-amt'), String(1000 + 500 * n), 'le champ affiche le solde calculé'); ok(/prochain versement/.test(await p.locator('.cash-row').innerText()), 'prochain versement indiqué : ' + (await p.locator('.cash-row').innerText()).replace(/\n/g, ' | '));
+    await p.evaluate(() => { openBuysModal('k'); }); await p.waitForSelector('#byAdd');
+    await p.fill('#byDate', await p.evaluate(() => todayISO())); await p.fill('#byQty', '2'); await p.fill('#byPrice', '50'); await p.fill('#byFees', '1,5'); await p.click('#byAdd'); await p.waitForTimeout(500);
+    ok(/Liquidités « Giro »/.test(await p.locator('.toast').first().innerText()), 'le message indique la déduction : ' + await p.locator('.toast').first().innerText());
+    [n, amount, spent] = await bal(); eq(spent, 101.5, 'achat déduit : 2 × 50 + 1,5 de frais'); eq(amount, 1000 + 500 * n - 101.5, 'solde après achat');
+    let st = await storeOf(p); const tx = st.transactions.find((t) => t.cashBase); eq(tx.cashBase, 101.5, 'montant marqué sur l\'opération');
+    await p.evaluate((id) => { state.transactions = state.transactions.filter((t) => t.id !== id); }, tx.id); eq((await bal())[1], 1000 + 500 * n, 'achat supprimé : liquidités rendues');
+    // achat daté avant la saisie des liquidités : déjà compris dans le montant saisi, pas de déduction
+    await p.evaluate(() => { openBuysModal('k'); }); await p.waitForSelector('#byAdd');
+    await p.fill('#byDate', await p.evaluate((d) => d, iso(new Date(Date.now() - 200 * 86400000)))); await p.fill('#byQty', '1'); await p.fill('#byPrice', '40'); await p.click('#byAdd'); await p.waitForTimeout(500);
+    eq((await bal())[2], 0, 'achat ancien : aucune déduction'); eq(p.errors, [], 'aucune erreur JS');
+  });
   await test('synchronisation : la fusion de deux appareils ne perd rien (positions clôturées comprises) et ne double aucun versement ni opération importé séparément ; deux versements légitimes identiques restent deux', async () => {
     const p = await device({ guest: true, seed: SEED(0) }); await p.open();
     const r = await p.evaluate(() => {

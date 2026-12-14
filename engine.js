@@ -607,10 +607,36 @@
   /* ---------- liquidités (cash) par portefeuille ----------
      compte.cash = { amount (liquidités, devise de base), monthly (versement automatique mensuel), include (compter dans la valeur du portefeuille), asOf (date de saisie) }.
      Les liquidités ne comptent JAMAIS dans la plus-value ni dans la performance (ce n'est pas un gain) ; seulement, si la case est cochée, dans la valeur affichée. */
-  function cashTotals(state, accountId) {
+  /* SOLDE d'un portefeuille — toujours DÉDUIT des données (jamais un compteur modifié en place : pas de double versement entre deux appareils, suppression d'un achat = liquidités rendues) :
+       solde = liquidités saisies (à la date asOf)  +  versements mensuels échus depuis  −  achats saisis dans l'application depuis (prix × quantité + frais, en devise de base : tx.cashBase).
+     Versement : le jour choisi de chaque mois (monthlyDay, 1 par défaut ; mois courts : dernier jour), à partir de monthlyFrom (date de saisie du versement : jamais de rattrapage inventé).
+     Un achat compte s'il a été enregistré (tx.cashAt) après la saisie des liquidités ; les achats antérieurs sont déjà dans le montant saisi. Le solde ne descend jamais sous 0 (short = manque). */
+  const isoYMD = (y, m, d) => y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  function cashBalance(state, acc, today) {
+    const c = (acc && acc.cash) || {}, base = num(c.amount), mo = num(c.monthly);
+    today = today || new Date().toISOString().slice(0, 10);
+    const asOf = /^\d{4}-\d{2}-\d{2}/.test(String(c.asOf || '')) ? String(c.asOf).slice(0, 10) : '', asAt = c.asOfAt || (asOf ? asOf + 'T23:59:59.999Z' : '');
+    let deposits = 0, n = 0, next = null, day = null;
+    if (mo > 0) {
+      day = Math.min(31, Math.max(1, Math.round(num(c.monthlyDay)) || 1));
+      const from = [c.monthlyFrom, asOf].filter(Boolean).sort().pop() || today;
+      let y = Number(from.slice(0, 4)), m = Number(from.slice(5, 7)) - 1;
+      for (let k = 0; k < 1200; k++) {
+        const len = new Date(Date.UTC(y, m + 1, 0)).getUTCDate(), d = isoYMD(y, m, Math.min(day, len));
+        if (d > from) { if (d <= today) n++; else { next = d; break; } }
+        m++; if (m > 11) { m = 0; y++; }
+      }
+      deposits = n * mo;
+    }
+    const mine = new Set((state.holdings || []).concat(state.archive || []).filter((h) => h.account === acc.id).map((h) => h.id));
+    const spentTx = (state.transactions || []).filter((t) => t.type === 'buy' && num(t.cashBase) > 0 && mine.has(t.holdingId) && (!asAt || String(t.cashAt || '') > asAt));
+    const spent = spentTx.reduce((x, t) => x + num(t.cashBase), 0), raw = base + deposits - spent;
+    return { base, deposits, depositsN: n, spent, spentN: spentTx.length, raw: Math.round(raw * 100) / 100, amount: Math.max(0, Math.round(raw * 100) / 100), short: raw < -0.005 ? Math.round(-raw * 100) / 100 : 0, next, day, monthly: mo };
+  }
+  function cashTotals(state, accountId, today) {
     const accs = (state.accounts || []).filter((a) => !accountId || accountId === 'all' || a.id === accountId);
     let amount = 0, included = 0, monthly = 0, n = 0;
-    accs.forEach((a) => { const c = a.cash || {}, v = num(c.amount), mo = num(c.monthly); if (!(v > 0) && !(mo > 0)) return; n++; amount += v; monthly += mo; if (c.include === true) included += v; });
+    accs.forEach((a) => { const c = a.cash || {}, mo = num(c.monthly), v = cashBalance(state, a, today).amount; if (!(v > 0) && !(mo > 0)) return; n++; amount += v; monthly += mo; if (c.include === true) included += v; });
     return { amount, included, monthly, count: n };
   }
 
@@ -850,7 +876,7 @@
   }
 
   root.Engine = {
-    valueSeries, portfolioHistory, periodReturn, category, dailyChange, xirr, performance, allocation, ymOf, addYM, closeAt, TYPES, dcaDue, dividendStopped, positionFor, positionFromEntries, isAccumulating, isPayer, dividendStatus, cashTotals, annualPerShare, divCur, annualInPos, taxRate, invested, costCur, value, portfolioValue, unrealized, yieldOnPrice, quantityAt, positionFromTransactions,
+    cashBalance, valueSeries, portfolioHistory, periodReturn, category, dailyChange, xirr, performance, allocation, ymOf, addYM, closeAt, TYPES, dcaDue, dividendStopped, positionFor, positionFromEntries, isAccumulating, isPayer, dividendStatus, cashTotals, annualPerShare, divCur, annualInPos, taxRate, invested, costCur, value, portfolioValue, unrealized, yieldOnPrice, quantityAt, positionFromTransactions,
     buildEvents, amount, sumEvents, runRate, yieldOnCost, investedTotal, receivedBetween, yoy, monthlySeries, yearlySeries,
     forecast12, nextEvents, distribution, paymentKey, heldQtyFn, dividendProposals, toISO, parse, iso
   };

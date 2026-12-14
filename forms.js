@@ -126,6 +126,21 @@ async function fetchIntoHoldingForm(m) {
     msg.textContent = (d.none ? 'Aucun dividende récent trouvé : actif marqué « sans dividende ». ' : '✓ Données récupérées (paiement estimé d\'après l\'historique). ') + used;
   } catch (e) { msg.textContent = '✗ ' + e.message; }
 }
+/* LIQUIDITÉS : un achat saisi dans l'application est déduit du solde du portefeuille (prix × quantité + frais, converti en devise de base au taux du jour).
+   L'achat est simplement marqué (cashBase / cashAt) : le solde est recalculé à partir des données (Engine.cashBalance) ; supprimer l'achat rend les liquidités.
+   Ignoré si le portefeuille n'a pas de liquidités suivies, ou si l'achat est antérieur à la saisie des liquidités (déjà déduit du montant saisi), ou si le taux de change manque.
+   Retourne un message court à afficher, ou ''. */
+function cashOnBuy(txId, holdingId, amount, cur, date) {
+  const h = holdingById(holdingId), a = h && state.accounts.find((x) => x.id === h.account), tx = state.transactions.find((x) => x.id === txId);
+  if (!a || !a.cash || !tx || !(Number(amount) > 0)) return '';
+  const c = a.cash; if (!(Number(c.amount) > 0) && !(Number(c.monthly) > 0)) return '';
+  if (c.asOf && date && date < c.asOf) return '';
+  const base = convert(Number(amount), cur || 'EUR'); if (base === null || !(base > 0)) return ' Liquidités non modifiées : taux de change ' + (cur || '') + ' indisponible.';
+  tx.cashBase = Math.round(base * 100) / 100; tx.cashAt = new Date().toISOString();
+  const b = Engine.cashBalance(state, a, todayISO());
+  return ' Liquidités « ' + (a.name || '') + ' » : −' + fmtMoney(tx.cashBase, baseCur()) + ' → ' + fmtMoney(b.amount, baseCur()) + (b.short > 0 ? ' (solde insuffisant : manque ' + fmtMoney(b.short, baseCur()) + ', ramené à 0)' : '') + '.';
+}
+
 function saveHoldingForm(m, ex) {
   const t = $('#hTicker', m).value.trim();
   if (!t) { toast('Renseignez un ticker ou un ISIN.', { error: true }); return; }
@@ -173,8 +188,9 @@ function saveHoldingForm(m, ex) {
   if (symChanged) { d.marketError = null; delete d.listingSuspect; d.fullAt = 1; delete d.quickAt; delete d.divHist; }      // nouveau symbole : l'historique de dividendes (et sa devise) est à relire      // nouveau symbole : l'ancienne erreur ne vaut plus, actualisation complète
   const i = state.holdings.findIndex((h) => h.id === d.id);
   if (i >= 0) state.holdings[i] = d; else state.holdings.push(d);
-  if (!ex && buyDate) { d.addedAt = buyDate; if (d.avgCost > 0 && d.quantity > 0) Ledger.addPurchase(state, d.id, { date: buyDate, qty: d.quantity, price: d.avgCost, fees: 0 }, { uid, today: todayISO() }); }      // l'achat daté alimente l'historique (dividendes éligibles, plus-value)
-  saveState(); closeModal(); toast('Actif enregistré.'); renderPage();
+  let cashMsg = '';
+  if (!ex && buyDate) { d.addedAt = buyDate; if (d.avgCost > 0 && d.quantity > 0) { const ap = Ledger.addPurchase(state, d.id, { date: buyDate, qty: d.quantity, price: d.avgCost, fees: 0 }, { uid, today: todayISO() }); if (ap.ok) cashMsg = cashOnBuy(ap.id, d.id, d.quantity * d.avgCost, d.costCurrency || d.currency, buyDate); } }      // l'achat daté alimente l'historique (dividendes éligibles, plus-value)
+  saveState(); closeModal(); toast('Actif enregistré.' + cashMsg, { ms: cashMsg ? 9000 : undefined }); renderPage();
   if ((symChanged || (ex && ex.marketError && !d.marketOff) || (ex && d.listing !== 'delisted' && ex.listing === 'delisted')) && !d.marketOff && state.settings.relayUrl) { toast('Vérification du symbole…', { ms: 2000 }); if (!symChanged) d.fullAt = 1; refreshMarket([d], { silent: true }).then(() => { const cur = holdingById(d.id); toast(cur && cur.marketError ? 'Toujours introuvable : ' + cur.marketError : 'Symbole vérifié : cours et dividendes à jour.', { error: !!(cur && cur.marketError), ms: cur && cur.marketError ? 14000 : 6000, action: cur && cur.marketError ? { label: 'Ne plus actualiser', fn: () => setMarketOff(d.id) } : undefined }); afterInstrumentFix(); }); }
   else afterInstrumentFix();
 }
@@ -281,8 +297,10 @@ function openBuysModal(id, startMode) {
     const x = read(), prevUndo = state.undo; snapshotForUndo('achat de ' + (h.name || h.ticker));
     const r = Ledger.recordBuy(state, id, x, { uid, today: todayISO() });
     if (!r.ok) { if (prevUndo) state.undo = prevUndo; else delete state.undo; btn.disabled = false; const e = $('#byErr', m); e.textContent = r.error; e.classList.remove('hide'); return; }
-    const wasNew = x.mode === 'new'; saveState(); renderPage(); openBuysModal(id);
-    if (wasNew) toast('Achat ajouté : ' + fmtNum(r.qAfter) + ' titre(s)' + (r.avgAfter != null ? ', prix de revient ' + fmtMoney(r.avgAfter, r.cur) : '') + (r.warnings.length ? ' · ' + r.warnings[0] : '') + '.', { ms: 12000, action: { label: 'Annuler', fn: undoLastImport } });
+    const wasNew = x.mode === 'new'; let cashMsg = '';
+    if (x.mode !== 'history') { const t0 = state.transactions.find((t) => t.id === r.id); if (t0) cashMsg = cashOnBuy(r.id, id, t0.amountAcct, t0.acctCur || t0.currency, t0.date); }
+    saveState(); renderPage(); openBuysModal(id);
+    if (wasNew) toast('Achat ajouté : ' + fmtNum(r.qAfter) + ' titre(s)' + (r.avgAfter != null ? ', prix de revient ' + fmtMoney(r.avgAfter, r.cur) : '') + (r.warnings.length ? ' · ' + r.warnings[0] : '') + '.' + cashMsg, { ms: 12000, action: { label: 'Annuler', fn: undoLastImport } });
     else toast('Achat ajouté à l\'historique (quantité et prix de revient inchangés).', { ms: 4000 });
   };
   setTimeout(() => $('#byDate', m).focus(), 50);
