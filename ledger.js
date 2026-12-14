@@ -742,7 +742,7 @@
       state.archive.push(inst);
     } else h.quantity = remaining;
     const led2 = run(entriesFor(state, inst).entries), row = led2.rows.filter((r) => r.type === 'sell').pop();
-    return { ok: true, closed, remaining: closed ? 0 : remaining, realized: row ? row.realized : null, realizedPct: row ? row.realizedPct : null, cur: costCur, warnings, openingAdded: !!opening };
+    return { ok: true, id: sell.id, closed, remaining: closed ? 0 : remaining, realized: row ? row.realized : null, realizedPct: row ? row.realizedPct : null, cur: costCur, warnings, openingAdded: !!opening };
   }
 
   /* ---------------------------------------------------------------

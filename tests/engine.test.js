@@ -414,6 +414,11 @@ console.log(n + ' tests passed');
     const st5 = mkSt({ amount: 100, asOf: '2026-09-10', asOfAt: '2026-09-10T08:00:00.000Z' }, [tx('c', 250, '2026-11-20T10:00:00.000Z')]); b = bal(st5, '2026-12-14'); assert.deepStrictEqual([b.amount, b.short], [0, 150]);
     // achat d'une autre position (autre portefeuille) : sans effet
     const st6 = mkSt({ amount: 1000, asOf: '2026-09-10', asOfAt: '2026-09-10T08:00:00.000Z' }, [Object.assign(tx('d', 400, '2026-11-20T10:00:00.000Z'), { holdingId: 'autre' })]); assert.strictEqual(bal(st6, '2026-12-14').amount, 1000);
+    // vente saisie après la saisie des liquidités : produit net ajouté ; vente d'une position clôturée (archive) comprise ; supprimée = retirée
+    const sale = { id: 's1', holdingId: 'arch', type: 'sell', date: '2026-12-01', qty: 1, price: 1, cashBase: 480.25, cashAt: '2026-12-01T10:00:00.000Z' };
+    const st7 = mkSt(st.accounts[0].cash, [sale, tx('e', 100, '2026-11-20T10:00:00.000Z')]); st7.archive = [{ id: 'arch', account: 'giro' }];
+    b = bal(st7, '2026-12-14'); assert.deepStrictEqual([b.received, b.receivedN, b.spent, b.amount], [480.25, 1, 100, 2500 + 480.25 - 100], 'produit de la vente ajouté, achat déduit');
+    assert.strictEqual(bal(mkSt(st.accounts[0].cash, [Object.assign({}, sale, { cashAt: '2026-09-01T10:00:00.000Z' })]), '2026-12-14').received, 0, 'vente antérieure à la saisie des liquidités : ignorée');
     assert.strictEqual(E.cashTotals(st, 'all', '2026-12-14').amount, 2500, 'les totaux utilisent le solde calculé');
   });
   t('TRI (XIRR) : rendement annualisé pondéré par les flux ; « données insuffisantes » sans historique d\'un an, avec positions rétrospectives ou cours manquants', () => {

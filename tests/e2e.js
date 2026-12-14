@@ -2321,7 +2321,7 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     await p.evaluate(() => go('settings')); await p.waitForSelector('.cash-row .cs-inc'); await p.check('.cash-row .cs-inc'); await p.evaluate(() => go('home')); await p.waitForTimeout(300);
     ok(/^2500/.test(await hero()) && /comptées dans la valeur/.test(await p.locator('.hero-ind .ind:nth-child(2)').getAttribute('data-tip')), 'case cochée : 1 000 + 1 500 = 2 500 € : ' + await hero());
   });
-  await test('liquidités : le versement mensuel s\'ajoute au jour choisi, un achat saisi (prix × quantité + frais) est déduit du solde, supprimer l\'achat rend les liquidités, solde jamais négatif', async () => {
+  await test('liquidités : le versement mensuel s\'ajoute au jour choisi, un achat saisi (prix × quantité + frais) est déduit du solde, une vente (produit net) y est ajoutée, supprimer l\'achat rend les liquidités, solde jamais négatif', async () => {
     const iso = (d) => d.toISOString().slice(0, 10), back = new Date(Date.now() - 75 * 86400000), at = back.toISOString();
     const seed = SEED(0); seed.holdings = [{ id: 'k', ticker: 'KO', displayTicker: 'KO', name: 'Coca', type: 'stock', instrumentType: 'EQUITY', currency: 'EUR', quantity: 10, avgCost: 50, price: 100, account: 'main', logo: null, source: 'manual', addedAt: '2025-01-01', dividend: { none: true } }];
     seed.accounts = [{ id: 'main', name: 'Giro', cash: { amount: 1000, asOf: iso(back), asOfAt: at, monthly: 500, monthlyDay: 4, monthlyFrom: iso(back), include: false } }];
@@ -2339,7 +2339,13 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     // achat daté avant la saisie des liquidités : déjà compris dans le montant saisi, pas de déduction
     await p.evaluate(() => { openBuysModal('k'); }); await p.waitForSelector('#byAdd');
     await p.fill('#byDate', await p.evaluate((d) => d, iso(new Date(Date.now() - 200 * 86400000)))); await p.fill('#byQty', '1'); await p.fill('#byPrice', '40'); await p.click('#byAdd'); await p.waitForTimeout(500);
-    eq((await bal())[2], 0, 'achat ancien : aucune déduction'); eq(p.errors, [], 'aucune erreur JS');
+    eq((await bal())[2], 0, 'achat ancien : aucune déduction');
+    // vente partielle : produit net (3 × 60 − 2 de frais = 178) ajouté aux liquidités
+    const before = (await bal())[1];
+    await p.evaluate(() => { openSellModal('k', 'part'); }); await p.waitForSelector('#slGo');
+    await p.fill('#slQty', '3'); await p.fill('#slPrice', '60'); await p.fill('#slFees', '2'); await p.fill('#slDate', await p.evaluate(() => todayISO())); await p.click('#slGo'); await p.waitForTimeout(500);
+    { const tt = await p.locator('.toast').allInnerTexts(); ok(tt.some((x) => /Liquidités « Giro » : \+/.test(x)), 'message : produit de la vente ajouté : ' + tt.join(' / ')); } eq((await bal())[1], Math.round((before + 178) * 100) / 100, 'solde + produit net de la vente');
+    eq(p.errors, [], 'aucune erreur JS');
   });
   await test('synchronisation : la fusion de deux appareils ne perd rien (positions clôturées comprises) et ne double aucun versement ni opération importé séparément ; deux versements légitimes identiques restent deux', async () => {
     const p = await device({ guest: true, seed: SEED(0) }); await p.open();

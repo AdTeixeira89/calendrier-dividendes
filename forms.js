@@ -127,18 +127,21 @@ async function fetchIntoHoldingForm(m) {
   } catch (e) { msg.textContent = '✗ ' + e.message; }
 }
 /* LIQUIDITÉS : un achat saisi dans l'application est déduit du solde du portefeuille (prix × quantité + frais, converti en devise de base au taux du jour).
-   L'achat est simplement marqué (cashBase / cashAt) : le solde est recalculé à partir des données (Engine.cashBalance) ; supprimer l'achat rend les liquidités.
+   La vente fait l'inverse : son produit net (prix × quantité − frais) est ajouté au solde.
+   L'opération est simplement marquée (cashBase / cashAt) : le solde est recalculé à partir des données (Engine.cashBalance) ; supprimer l'achat rend les liquidités.
    Ignoré si le portefeuille n'a pas de liquidités suivies, ou si l'achat est antérieur à la saisie des liquidités (déjà déduit du montant saisi), ou si le taux de change manque.
    Retourne un message court à afficher, ou ''. */
-function cashOnBuy(txId, holdingId, amount, cur, date) {
-  const h = holdingById(holdingId), a = h && state.accounts.find((x) => x.id === h.account), tx = state.transactions.find((x) => x.id === txId);
+function cashOnBuy(txId, holdingId, amount, cur, date) { return cashOnFlow(txId, holdingId, amount, cur, date, -1); }
+function cashOnSale(txId, holdingId, amount, cur, date) { return cashOnFlow(txId, holdingId, amount, cur, date, 1); }
+function cashOnFlow(txId, holdingId, amount, cur, date, sign) {
+  const h = holdingById(holdingId) || (state.archive || []).find((x) => x.id === holdingId), a = h && state.accounts.find((x) => x.id === h.account), tx = state.transactions.find((x) => x.id === txId);
   if (!a || !a.cash || !tx || !(Number(amount) > 0)) return '';
   const c = a.cash; if (!(Number(c.amount) > 0) && !(Number(c.monthly) > 0)) return '';
   if (c.asOf && date && date < c.asOf) return '';
   const base = convert(Number(amount), cur || 'EUR'); if (base === null || !(base > 0)) return ' Liquidités non modifiées : taux de change ' + (cur || '') + ' indisponible.';
   tx.cashBase = Math.round(base * 100) / 100; tx.cashAt = new Date().toISOString();
   const b = Engine.cashBalance(state, a, todayISO());
-  return ' Liquidités « ' + (a.name || '') + ' » : −' + fmtMoney(tx.cashBase, baseCur()) + ' → ' + fmtMoney(b.amount, baseCur()) + (b.short > 0 ? ' (solde insuffisant : manque ' + fmtMoney(b.short, baseCur()) + ', ramené à 0)' : '') + '.';
+  return ' Liquidités « ' + (a.name || '') + ' » : ' + (sign > 0 ? '+' : '−') + fmtMoney(tx.cashBase, baseCur()) + ' → ' + fmtMoney(b.amount, baseCur()) + (b.short > 0 ? ' (solde insuffisant : manque ' + fmtMoney(b.short, baseCur()) + ', ramené à 0)' : '') + '.';
 }
 
 function saveHoldingForm(m, ex) {
@@ -341,9 +344,10 @@ function openSellModal(id, mode) {
     const prevUndo = state.undo; snapshotForUndo('vente de ' + (h.name || h.ticker));
     const r = Ledger.recordSale(state, h.id, x, { uid, today: todayISO() });
     if (!r.ok) { if (prevUndo) state.undo = prevUndo; else delete state.undo; e.textContent = r.error; e.classList.remove('hide'); return; }
+    const t1 = state.transactions.find((t) => t.id === r.id), cashMsg = t1 ? cashOnSale(r.id, h.id, t1.amountAcct, t1.acctCur || t1.currency, t1.date) : '';
     saveState(); closeModal(); renderPage();
     const res = r.realized == null ? '' : ' · résultat réalisé ' + (r.realized >= 0 ? '+' : '') + fmtMoney(r.realized, r.cur);
-    toast((r.closed ? 'Position clôturée' : 'Vente partielle enregistrée (reste ' + fmtNum(r.remaining) + ')') + res + (r.warnings.length ? ' · ' + r.warnings[0] : '') + '.', { ms: 12000, action: { label: 'Annuler', fn: undoLastImport } });
+    toast((r.closed ? 'Position clôturée' : 'Vente partielle enregistrée (reste ' + fmtNum(r.remaining) + ')') + res + (r.warnings.length ? ' · ' + r.warnings[0] : '') + '.' + cashMsg, { ms: 12000, action: { label: 'Annuler', fn: undoLastImport } });
   };
 }
 
