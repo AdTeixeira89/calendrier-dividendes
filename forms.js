@@ -131,10 +131,15 @@ async function fetchIntoHoldingForm(m) {
    L'opération est simplement marquée (cashBase / cashAt) : le solde est recalculé à partir des données (Engine.cashBalance) ; supprimer l'achat rend les liquidités.
    Ignoré si le portefeuille n'a pas de liquidités suivies, ou si l'achat est antérieur à la saisie des liquidités (déjà déduit du montant saisi), ou si le taux de change manque.
    Retourne un message court à afficher, ou ''. */
-function cashOnBuy(txId, holdingId, amount, cur, date) { return cashOnFlow(txId, holdingId, amount, cur, date, -1); }
-function cashOnSale(txId, holdingId, amount, cur, date) { return cashOnFlow(txId, holdingId, amount, cur, date, 1); }
-function cashOnFlow(txId, holdingId, amount, cur, date, sign) {
-  const h = holdingById(holdingId) || (state.archive || []).find((x) => x.id === holdingId), a = h && state.accounts.find((x) => x.id === h.account), tx = state.transactions.find((x) => x.id === txId);
+function cashOnBuy(txId, holdingId, amount, cur, date) { return cashOnFlow(state.transactions.find((x) => x.id === txId), holdingId, amount, cur, date, -1); }
+function cashOnSale(txId, holdingId, amount, cur, date) { return cashOnFlow(state.transactions.find((x) => x.id === txId), holdingId, amount, cur, date, 1); }
+/* Dividende reçu saisi à la main : le NET (à défaut brut − retenue − frais) est ajouté au solde à la date de paiement (un versement futur n'est compté qu'à son arrivée). */
+function cashOnDividend(p) {
+  const net = p.net != null ? Number(p.net) : Number(p.gross) - (Number(p.tax) || 0) - (Number(p.fees) || 0);
+  return cashOnFlow(p, p.holdingId, net, p.currency, p.payDate || p.exDate, 1);
+}
+function cashOnFlow(tx, holdingId, amount, cur, date, sign) {
+  const h = holdingById(holdingId) || (state.archive || []).find((x) => x.id === holdingId), a = h && state.accounts.find((x) => x.id === h.account);
   if (!a || !a.cash || !tx || !(Number(amount) > 0)) return '';
   const c = a.cash; if (!(Number(c.amount) > 0) && !(Number(c.monthly) > 0)) return '';
   if (c.asOf && date && date < c.asOf) return '';
@@ -485,8 +490,13 @@ function openPaymentModal(id, preset) {
     if (dup && !(await confirmDialog({ title: 'Versement identique déjà enregistré', body: 'Un versement du même actif, à la même date et pour le même montant existe déjà. Deux versements légitimes peuvent être identiques : l\'ajouter quand même ?', confirmLabel: 'Ajouter quand même' })).ok) return;
     const i = state.payments.findIndex((x) => x.id === np.id);
     if (i >= 0) state.payments[i] = np; else state.payments.push(np);
+    let cashMsg = '';
+    if (ex && ex.cashBase > 0) {                  // versement déjà compté dans les liquidités : le montant est mis à jour (même date de prise en compte)
+      const at = ex.cashAt, net = np.net != null ? Number(np.net) : Number(np.gross) - (Number(np.tax) || 0) - (Number(np.fees) || 0), b = convert(net, np.currency);
+      if (b !== null && b > 0) { np.cashBase = Math.round(b * 100) / 100; np.cashAt = at; } else { delete np.cashBase; delete np.cashAt; }
+    } else if (!ex || !ex.cashBase) { delete np.cashBase; delete np.cashAt; if (!ex) cashMsg = cashOnDividend(np); }
     Dividends.learnPayLags(state, Market, todayISO());
-    saveState(); closeModal(); toast('Versement enregistré.'); renderPage();
+    saveState(); closeModal(); toast('Versement enregistré.' + cashMsg, { ms: cashMsg ? 9000 : undefined }); renderPage();
   };
 }
 

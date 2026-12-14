@@ -419,6 +419,11 @@ console.log(n + ' tests passed');
     const st7 = mkSt(st.accounts[0].cash, [sale, tx('e', 100, '2026-11-20T10:00:00.000Z')]); st7.archive = [{ id: 'arch', account: 'giro' }];
     b = bal(st7, '2026-12-14'); assert.deepStrictEqual([b.received, b.receivedN, b.spent, b.amount], [480.25, 1, 100, 2500 + 480.25 - 100], 'produit de la vente ajouté, achat déduit');
     assert.strictEqual(bal(mkSt(st.accounts[0].cash, [Object.assign({}, sale, { cashAt: '2026-09-01T10:00:00.000Z' })]), '2026-12-14').received, 0, 'vente antérieure à la saisie des liquidités : ignorée');
+    // dividende reçu saisi : net ajouté À SA DATE DE PAIEMENT (un versement futur n'est pas encore compté) ; antérieur à la saisie des liquidités : ignoré
+    const dv = (id, cashBase, payDate, cashAt) => ({ id, holdingId: 'g1', payDate, gross: 10, cashBase, cashAt: cashAt || '2026-11-25T10:00:00.000Z' });
+    const st8 = mkSt(st.accounts[0].cash); st8.payments = [dv('p1', 85.5, '2026-12-10'), dv('p2', 40, '2026-12-20'), dv('p3', 70, '2026-12-01', '2026-09-01T10:00:00.000Z')];
+    b = bal(st8, '2026-12-14'); assert.deepStrictEqual([b.divs, b.divsN, b.amount], [85.5, 1, 2585.5], 'seul le dividende déjà payé et enregistré après la saisie compte');
+    assert.strictEqual(bal(st8, '2026-12-20').divs, 125.5, 'le 20 décembre : le second dividende arrive');
     assert.strictEqual(E.cashTotals(st, 'all', '2026-12-14').amount, 2500, 'les totaux utilisent le solde calculé');
   });
   t('TRI (XIRR) : rendement annualisé pondéré par les flux ; « données insuffisantes » sans historique d\'un an, avec positions rétrospectives ou cours manquants', () => {

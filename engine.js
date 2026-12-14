@@ -608,7 +608,7 @@
      compte.cash = { amount (liquidités, devise de base), monthly (versement automatique mensuel), include (compter dans la valeur du portefeuille), asOf (date de saisie) }.
      Les liquidités ne comptent JAMAIS dans la plus-value ni dans la performance (ce n'est pas un gain) ; seulement, si la case est cochée, dans la valeur affichée. */
   /* SOLDE d'un portefeuille — toujours DÉDUIT des données (jamais un compteur modifié en place : pas de double versement entre deux appareils, suppression d'un achat = liquidités rendues) :
-       solde = liquidités saisies (à la date asOf)  +  versements mensuels échus depuis  −  achats saisis dans l'application depuis (prix × quantité + frais)  +  produit net des ventes saisies depuis (prix × quantité − frais), en devise de base : tx.cashBase.
+       solde = liquidités saisies (à la date asOf)  +  versements mensuels échus depuis  −  achats saisis dans l'application depuis (prix × quantité + frais)  +  produit net des ventes saisies depuis (prix × quantité − frais)  +  dividendes reçus saisis depuis (net, à leur date de paiement), en devise de base : cashBase.
      Versement : le jour choisi de chaque mois (monthlyDay, 1 par défaut ; mois courts : dernier jour), à partir de monthlyFrom (date de saisie du versement : jamais de rattrapage inventé).
      Un achat compte s'il a été enregistré (tx.cashAt) après la saisie des liquidités ; les achats antérieurs sont déjà dans le montant saisi. Le solde ne descend jamais sous 0 (short = manque). */
   const isoYMD = (y, m, d) => y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
@@ -631,8 +631,9 @@
     const mine = new Set((state.holdings || []).concat(state.archive || []).filter((h) => h.account === acc.id).map((h) => h.id));
     const flowTx = (type) => (state.transactions || []).filter((t) => t.type === type && num(t.cashBase) > 0 && mine.has(t.holdingId) && (!asAt || String(t.cashAt || '') > asAt));
     const spentTx = flowTx('buy'), soldTx = flowTx('sell');
-    const spent = spentTx.reduce((x, t) => x + num(t.cashBase), 0), received = soldTx.reduce((x, t) => x + num(t.cashBase), 0), raw = base + deposits + received - spent;
-    return { base, deposits, depositsN: n, spent, spentN: spentTx.length, received, receivedN: soldTx.length, raw: Math.round(raw * 100) / 100, amount: Math.max(0, Math.round(raw * 100) / 100), short: raw < -0.005 ? Math.round(-raw * 100) / 100 : 0, next, day, monthly: mo };
+    const divTx = (state.payments || []).filter((p) => num(p.cashBase) > 0 && mine.has(p.holdingId) && (!asAt || String(p.cashAt || '') > asAt) && (p.payDate || p.exDate || '9999') <= today);       // dividende saisi : compté à sa date de paiement
+    const spent = spentTx.reduce((x, t) => x + num(t.cashBase), 0), received = soldTx.reduce((x, t) => x + num(t.cashBase), 0), divs = divTx.reduce((x, p) => x + num(p.cashBase), 0), raw = base + deposits + received + divs - spent;
+    return { base, deposits, depositsN: n, spent, spentN: spentTx.length, received, receivedN: soldTx.length, divs, divsN: divTx.length, raw: Math.round(raw * 100) / 100, amount: Math.max(0, Math.round(raw * 100) / 100), short: raw < -0.005 ? Math.round(-raw * 100) / 100 : 0, next, day, monthly: mo };
   }
   function cashTotals(state, accountId, today) {
     const accs = (state.accounts || []).filter((a) => !accountId || accountId === 'all' || a.id === accountId);
