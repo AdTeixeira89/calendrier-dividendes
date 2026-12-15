@@ -115,6 +115,27 @@
     return E.dividendProposals(state, today, uid || (() => 'x'), opt || {});
   }
 
+  /* ---------- rattachement d'un versement sans date de détachement à SON détachement ----------
+     Un versement ne se rattache qu'à UN détachement : le dernier détachement connu qui le précède (≤ date de paiement, 45 jours au plus), jamais un mois voisin.
+     Univers des détachements : historique de marché de la position + détachements déjà portés par ses versements + ceux fournis. Montants : écart de 25 % au plus (prime de fidélité, change). */
+  const DAY = 86400000, days = (d) => Date.parse(d) / DAY, LAG_MAX = 45, TOL = 0.25;
+  const exUniverse = (state, holdingId, extra) => {
+    const h = (state.holdings || []).concat(state.archive || []).find((x) => x.id === holdingId), set = new Set(extra || []);
+    if (h && h.divHist && Array.isArray(h.divHist.items)) h.divHist.items.forEach((it) => { if (it && it[0]) set.add(it[0]); });
+    (state.payments || []).forEach((p) => { if (p.holdingId === holdingId && p.exDate) set.add(p.exDate); });
+    return Array.from(set).sort();
+  };
+  const exOfPayDate = (payDate, exs) => { let best = null; if (!payDate) return null; exs.forEach((e) => { if (e <= payDate && days(payDate) - days(e) <= LAG_MAX && (!best || e > best)) best = e; }); return best; };
+  const close = (a, b) => !(a > 0) || !(b > 0) || Math.abs(a - b) <= TOL * Math.max(a, b);
+  /* Le versement p (déjà enregistré) couvre-t-il le détachement ex de la position (dû de montant gross / perShare par titre) ? */
+  function covers(state, p, row, universe) {
+    if (!p || p.holdingId !== row.holdingId || p.kind === 'rompu') return false;
+    if (p.exDate) return p.exDate === row.exDate;
+    if (exOfPayDate(p.payDate, universe) !== row.exDate) return false;
+    const ps = num(p.perShare) > 0 ? num(p.perShare) : (num(p.qty) > 0 ? num(p.gross) / num(p.qty) : null);
+    return ps !== null && num(row.perShare) > 0 ? close(ps, num(row.perShare)) : close(num(p.gross), num(row.gross));
+  }
+
   /* ---------- import idempotent ----------
      incoming : [{ account, holdingId, isin, name, payDate, currency, gross, tax, net, qty, perShare, brokerId (identifiant du courtier, sinon null), origin }]
      Identifiant stable : l'identifiant du courtier s'il existe ; sinon une empreinte (compte, ISIN ou nom, date, devise, brut, retenue) + n° d'occurrence DANS le fichier,
@@ -159,9 +180,14 @@
       if (!ex && !it.brokerId) {      // CORRECTION du courtier : même position, date, devise et brut, retenue différente, et l'ancienne ligne n'est plus dans le fichier → elle est remplacée
         ex = real.find((p) => !used.has(p.id) && !claimed.has(p.id) && p.extId && !/^b:/.test(p.extId) && !p.calculated && core(p) === core(it)); if (ex) how = 'correct';
       }
-      if (!ex) {       // versement CALCULÉ (sans relevé) de la même position, même période : le relevé réel le remplace
-        const dd = (s) => Date.parse(s) / 86400000, ref = dd(it.payDate);
-        ex = real.find((p) => p.calculated && !used.has(p.id) && p.holdingId === it.holdingId && (p.currency || '') === (it.currency || '') && dateOf(p) && Math.abs(dd(dateOf(p)) - ref) <= 45); if (ex) how = 'calc';
+      if (!ex) {       // versement CALCULÉ (sans relevé) : le relevé réel du MÊME détachement le remplace (dernier détachement avant le paiement, montant comparable) ; jamais le mois voisin
+        const calcs = real.filter((p) => p.calculated && !used.has(p.id) && p.holdingId === it.holdingId && (p.currency || '') === (it.currency || '') && p.exDate);
+        if (calcs.length) {
+          const ex0 = it.exDate || exOfPayDate(it.payDate, exUniverse(state, it.holdingId, calcs.map((c) => c.exDate).concat(it.exDate ? [it.exDate] : [])));
+          const c = calcs.find((p) => p.exDate === ex0 && (it.exDate ? true : days(it.payDate) - days(p.exDate) <= LAG_MAX));
+          const ps = c && num(c.perShare) > 0 ? num(c.perShare) : null, ips = num(it.perShare) > 0 ? num(it.perShare) : (num(it.qty) > 0 ? num(it.gross) / num(it.qty) : null);
+          if (c && (ps !== null && ips !== null ? close(ps, ips) : close(num(c.gross), num(it.gross)))) { ex = c; how = 'calc'; }
+        }
       }
       if (ex && used.has(ex.id)) { res.anomalies.push({ item: it, reason: 'versement déjà rapproché d\'une autre ligne du fichier' }); ex = null; how = ''; }
       if (!ex) { res.fresh.push(it); return; }
@@ -185,7 +211,8 @@
     state.payments = state.payments || []; const known = state.payments.filter(isReal);
     (rows || []).forEach((r) => {
       if (!r || !r.holdingId || !(num(r.gross) > 0) || !r.exDate) return;
-      if (known.some((p) => p.holdingId === r.holdingId && p.exDate === r.exDate)) return;
+      const uni = exUniverse(state, r.holdingId, (rows || []).filter((x) => x && x.holdingId === r.holdingId && x.exDate).map((x) => x.exDate));
+      if (known.some((p) => covers(state, p, r, uni))) return;       // déjà couvert : même détachement, ou relevé sans date de détachement rattaché à celui-ci
       const p = { id: deps.uid(), holdingId: r.holdingId, ticker: r.ticker || '', name: r.name || '', exDate: r.exDate, payDate: null, qty: r.qty == null ? null : r.qty, perShare: r.perShare == null ? null : r.perShare,
         gross: r2(num(r.gross)), tax: r.tax == null ? null : r2(num(r.tax)), fees: null, net: r.net == null ? null : r2(num(r.net)), currency: r.currency || 'EUR', source: 'manual', verified: true,
         calculated: true, basis: { perShare: r.perShare == null ? null : r.perShare, qty: r.qty == null ? null : r.qty, from: 'market-history', at: now }, origin: { broker: deps.broker || '', file: 'calculé : quantité détenue × dividende de marché', at: now } };
@@ -297,6 +324,6 @@
     out.continuity = continuity(its.map((d) => d.ex), from, to);
     return out;
   }
-  root.Dividends = { analyse, continuity,  isReal, realPayments, estimatesOf, amounts, summary, entitled, stableIds, reconcile, applyReconcile, recordDue, setRompu, addRompu, rompuPayments, isDividend, ROMPU_CAT, ROMPU_TYPE, logImport, learnPayLags, planMigration, applyMigration, undoMigration, dateOf };
+  root.Dividends = { analyse, continuity,  isReal, realPayments, estimatesOf, amounts, summary, entitled, stableIds, reconcile, applyReconcile, recordDue, covers, exUniverse, setRompu, addRompu, rompuPayments, isDividend, ROMPU_CAT, ROMPU_TYPE, logImport, learnPayLags, planMigration, applyMigration, undoMigration, dateOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Dividends;
 })(typeof self !== 'undefined' ? self : this);

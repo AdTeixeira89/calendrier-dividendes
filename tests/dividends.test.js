@@ -358,4 +358,57 @@ t('20. Analyse des dividendes : droits à chaque détachement (quantité de la v
   });
 })();
 
+/* ---------- PROMPT 3 : pas de double compte entre dividende calculé et relevé réel ---------- */
+(function () {
+  let u = 0; const uid = () => 'r' + (++u);
+  const mk = () => ({ holdings: [{ id: 'h', name: 'Air Liquide', isin: 'FR0000120073', account: 'a', currency: 'EUR' }], archive: [], payments: [], transactions: [] });
+  const due = (ex, gross, qty) => ({ holdingId: 'h', ticker: 'AI.PA', name: 'Air Liquide', exDate: ex, qty: qty || 30, perShare: gross / (qty || 30), gross, tax: null, net: null, currency: 'EUR' });
+  const stmt = (pay, gross, id) => ({ account: 'a', holdingId: 'h', isin: 'FR0000120073', name: 'Air Liquide', payDate: pay, currency: 'EUR', gross, tax: null, net: null, qty: 30, source: 'csv', brokerId: id || null });
+  const imp = (st, items) => { D.stableIds(items, 'csv'); const rec = D.reconcile(st, items, {}); D.applyReconcile(st, rec, { uid, importId: 'x' + (++u) }); return rec; };
+
+  t('P3. Relevé réel SANS date de détachement, puis enregistrement du dividende dû : un seul versement (111 €, pas 222 €)', () => {
+    const st = mk(); imp(st, [stmt('2026-05-20', 111, 'S1')]);
+    const r = D.recordDue(st, [due('2026-05-18', 111)], { uid, today: '2026-11-25' });
+    assert.deepStrictEqual([r.added, st.payments.length, D.summary(st, {}).gross], [0, 1, 111], 'le dû est déjà couvert par le relevé');
+    const r2 = D.recordDue(st, [due('2026-05-18', 111)], { uid, today: '2026-11-25' }); assert.strictEqual(r2.added, 0, 'idempotent');
+  });
+
+  t('P3. Dans l\'autre ordre (dû calculé puis relevé sans date de détachement) : le relevé remplace le calculé, 111 € une seule fois', () => {
+    const st = mk(); D.recordDue(st, [due('2026-05-18', 111)], { uid, today: '2026-11-25' });
+    const rec = imp(st, [stmt('2026-05-20', 111, 'S1')]); assert.deepStrictEqual([rec.fresh.length, rec.updated.length, st.payments.length, D.summary(st, {}).gross], [0, 1, 1, 111]);
+    assert.ok(!st.payments[0].calculated, 'le versement est désormais réel');
+  });
+
+  t('P3. Dividende mensuel sur 12 mois : chaque relevé remplace le calculé de SON mois, aucun mois perdu ni doublé', () => {
+    const st = mk(); const mm = (m) => String(m).padStart(2, '0');
+    const exs = []; for (let m = 1; m <= 12; m++) exs.push('2026-' + mm(m) + '-25');
+    st.holdings[0].divHist = { at: '2026-12-01', items: exs.map((e) => [e, 0.5]) };
+    D.recordDue(st, exs.map((e) => due(e, 15, 30)), { uid, today: '2026-12-31' }); assert.strictEqual(st.payments.length, 12);
+    const pays = exs.map((e, i) => { const m = i + 2; return m === 13 ? '2027-01-08' : '2026-' + mm(m) + '-08'; });
+    const rec = imp(st, pays.map((d, i) => stmt(d, 15, 'M' + i)));
+    assert.deepStrictEqual([rec.fresh.length, rec.updated.length, st.payments.length], [0, 12, 12], '12 relevés → 12 versements');
+    assert.ok(st.payments.every((p) => !p.calculated), 'tous réels'); assert.deepStrictEqual(st.payments.map((p) => p.exDate).sort(), exs, 'chaque mois est resté sur son détachement');
+    assert.deepStrictEqual(st.payments.slice().sort((a, b) => (a.exDate < b.exDate ? -1 : 1)).map((p) => p.payDate), pays, 'chaque relevé remplace le calculé de son mois');
+  });
+
+  t('P3. Dividende mensuel, relevé d\'un mois manquant : le calculé de CE mois reste, les autres sont remplacés', () => {
+    const st = mk(); const mm = (m) => String(m).padStart(2, '0'); const exs = []; for (let m = 1; m <= 12; m++) exs.push('2026-' + mm(m) + '-25');
+    st.holdings[0].divHist = { at: '2026-12-01', items: exs.map((e) => [e, 0.5]) };
+    D.recordDue(st, exs.map((e) => due(e, 15, 30)), { uid, today: '2026-12-31' });
+    const pays = exs.map((e, i) => { const m = i + 2; return m === 13 ? '2027-01-08' : '2026-' + mm(m) + '-08'; });
+    imp(st, pays.filter((d, i) => i !== 5).map((d, i) => stmt(d, 15, 'M' + i)));      // le relevé payé le 8 juillet (détachement du 25 juin) manque
+    assert.strictEqual(st.payments.length, 12); const left = st.payments.filter((p) => p.calculated); assert.deepStrictEqual(left.map((p) => p.exDate), ['2026-06-25'], 'seul le calculé de juin reste');
+    // un relevé du 8 juillet arrive ensuite : il remplace précisément celui-là
+    imp(st, [stmt('2026-07-08', 15, 'LATE')]); assert.deepStrictEqual([st.payments.filter((p) => p.calculated).length, st.payments.length], [0, 12]);
+  });
+
+  t('P3. Montants proches mais distincts : un relevé de montant très différent n\'efface jamais le calculé ; l\'écart de prime (+10 %) est bien le même dividende', () => {
+    const st = mk(); D.recordDue(st, [due('2026-05-18', 111)], { uid, today: '2026-11-25' });
+    const rec = imp(st, [stmt('2026-05-20', 40, 'X')]); assert.deepStrictEqual([rec.fresh.length, st.payments.length], [1, 2], 'montant sans rapport : les deux sont conservés (à contrôler)');
+    const st2 = mk(); D.recordDue(st2, [due('2026-05-18', 111)], { uid, today: '2026-11-25' });
+    const rec2 = imp(st2, [stmt('2026-05-20', 122.1, 'Y')]); assert.deepStrictEqual([rec2.updated.length, st2.payments.length, st2.payments[0].gross], [1, 1, 122.1], 'prime de fidélité +10 % : même dividende, remplacé');
+    const st3 = mk(); imp(st3, [stmt('2026-05-20', 40, 'Z')]); assert.strictEqual(D.recordDue(st3, [due('2026-05-18', 111)], { uid, today: '2026-11-25' }).added, 1, 'relevé de 40 € ≠ dû de 111 € : le dû reste à enregistrer');
+  });
+})();
+
 console.log('\n' + n + ' tests réussis' + (failed ? ', ' + failed + ' échec(s)' : ''));
