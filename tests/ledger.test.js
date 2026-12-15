@@ -706,8 +706,8 @@ t('P5. Achat sans prix, vente totale, nouvel achat avec prix connu : le PRU inco
   });
   t('P6. Remboursement de retenue : jamais lu comme une retenue positive ; signalé', () => {
     const a = parse([R({ category: 'CASH', type: 'TAX_REFUND', amount: 3, transaction_id: 't1' })]); assert.deepStrictEqual([a.dividends.length, a.flagged.map((f) => f.kind)], [0, ['tax_refund']]);
-    const b = parse([R({ category: 'CASH', type: 'DIVIDEND', shares: 10, amount: 20, tax: 3, transaction_id: 'd2' })]); assert.deepStrictEqual([b.dividends[0].tax, b.flagged.map((f) => f.kind)], [null, ['tax_refund']], 'retenue positive = remboursement : pas de retenue inventée');
-    const c = parse([R({ category: 'CASH', type: 'DIVIDEND', shares: 10, amount: 20, tax: -3, transaction_id: 'd3' })]); assert.deepStrictEqual([c.dividends[0].tax, c.dividends[0].gross, c.flagged.length], [3, 20, 0], 'retenue négative = prélevée');
+    const b = parse([R({ category: 'CASH', type: 'DIVIDEND', shares: 10, amount: 20, tax: -3, transaction_id: 'd2' })]); assert.deepStrictEqual([b.dividends[0].tax, b.flagged.map((f) => f.kind)], [null, ['tax_refund']], 'valeur négative sur une ligne de dividende = remboursement : jamais une retenue');
+    const c = parse([R({ category: 'CASH', type: 'DIVIDEND', shares: 10, amount: 20, tax: 3, transaction_id: 'd3' })]); assert.deepStrictEqual([c.dividends[0].tax, c.dividends[0].gross, c.dividends[0].net, c.flagged.length], [3, 20, 17, 0], 'retenue positive = prélevée (export Trade Republic)');
   });
   t('P6. Réinvestissement de dividende : un ACHAT, pas un dividende', () => {
     const o = parse([R({ category: 'TRADING', type: 'DIVIDEND_REINVESTMENT', shares: 2, price: 10, amount: -20, transaction_id: 'r1' }), R({ category: 'TRADING', type: 'BUY', description: 'Dividend reinvestment', shares: 1, price: 10, amount: -10, transaction_id: 'r2' })]);

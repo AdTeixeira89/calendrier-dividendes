@@ -1236,7 +1236,7 @@
   }
 
   /* ---------- Import de transactions par colonnes (Trade Republic, générique) : lecture PURE ----------
-     Les signes sont conservés (Trade Republic : achat négatif, vente et dividende positifs, retenue négative = prélevée, positive = remboursée) ; la devise d'origine et le taux sont gardés ;
+     Les signes sont conservés (Trade Republic : achat négatif, vente et dividende positifs, retenue prélevée positive, remboursement négatif) ; la devise d'origine et le taux sont gardés ;
      tout type non reconnu est SIGNALÉ (jamais ignoré en silence) ; annulation de dividende et remboursement de retenue ne deviennent jamais un dividende / une retenue positifs.
      deps (facultatif) : { parseNum, parseDate, norm }. opts : { divMode: 'gross'|'net', isTR }. cols : indices de colonnes (date, type, cat, sym, name, shares, price, amount, fee, tax, cur, id, acct, orig, ocur, fx, desc). */
   const CASH_ONLY = /\b(deposit|depot|withdraw|retrait|interest|interet|card|carte|transfer|virement|inbound|outbound|cashback|referral|parrainage|payin|payout|top up|topup|fee only|tax payment)\b/;
@@ -1271,8 +1271,8 @@
       if (kind === 'dividend') {
         if (isNaN(amountRaw) || !amountRaw) { out.bad++; return; }
         if (TR && amountRaw < 0) { flag('dividend_cancel'); return; }              // annulation d'un dividende : jamais un dividende positif
-        let gross, net, taxv = taxRaw !== null && !isNaN(taxRaw) ? (TR ? (taxRaw < 0 ? -taxRaw : null) : Math.abs(taxRaw)) : null;
-        if (TR && taxRaw !== null && taxRaw > 0) flag('tax_refund', { taxAmount: taxRaw });  // retenue positive = remboursement : pas une retenue
+        let gross, net, taxv = taxRaw !== null && !isNaN(taxRaw) ? (TR ? (taxRaw > 0 ? taxRaw : null) : Math.abs(taxRaw)) : null;
+        if (TR && taxRaw !== null && taxRaw < 0) flag('tax_refund', { taxAmount: taxRaw });  // export Trade Republic : retenue prélevée = positive ; une valeur négative est un remboursement, jamais une retenue
         if (taxv === 0) taxv = null;
         if (opts.divMode === 'gross') { gross = amount; net = taxv !== null ? Math.round((gross - taxv) * 100) / 100 : null; }
         else { net = amount; gross = Math.round((net + (taxv || 0)) * 100) / 100; }
