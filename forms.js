@@ -920,7 +920,7 @@ function commitTransactions(p, o) {
   const closedNow = created.filter((h) => !(Number(h.quantity) > 1e-8) && state.transactions.some((t) => t.holdingId === h.id && (t.type === 'buy' || t.type === 'sell')));
   closedNow.forEach((h) => Ledger.archiveKept(state, h.id, { uid, today: todayISO() }));
   saveState(); closeModal(); renderPage();
-  const msg = [newTx.length + ' opération(s)', 'dividendes : ' + dv.fresh + ' nouveau(x), ' + (dv.known + dv.adopted) + ' déjà connu(s), ' + dv.updated + ' mis à jour, ' + dv.ignored + ' ignoré(s)'];
+  const msg = [newTx.length + ' opération(s)', 'dividendes : ' + dv.fresh + ' nouveau(x), ' + (dv.known + dv.adopted) + ' déjà connu(s), ' + dv.updated + ' corrigé(s)/mis à jour, ' + dv.ignored + ' ignoré(s)' + (dv.repeated ? ', ' + dv.repeated + ' identifiant(s) courtier répété(s) dans le fichier (conservés tous)' : '')];
   if (created.length - closedNow.length) msg.push((created.length - closedNow.length) + ' actif(s) créé(s)');
   if (closedNow.length) msg.push(closedNow.length + ' position(s) soldée(s) rangée(s) dans « Clôturées »');
   if (reopened.length) msg.push(reopened.length + ' position(s) clôturée(s) rouverte(s) : ' + reopened.join(', '));

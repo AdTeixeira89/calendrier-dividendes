@@ -120,9 +120,12 @@
      Identifiant stable : l'identifiant du courtier s'il existe ; sinon une empreinte (compte, ISIN ou nom, date, devise, brut, retenue) + n° d'occurrence DANS le fichier,
      de sorte que deux versements légitimes identiques (même montant, même date) sont conservés tous les deux, et qu'un fichier réimporté redonne les mêmes identifiants. */
   function stableIds(items, prefix) {
-    const seen = {};
+    const seen = {}, seenB = {};
     items.forEach((it) => {
-      if (it.brokerId) { it.extId = it.brokerId; return; }
+      if (it.brokerId) {      // identifiant du courtier, préfixé par le compte (deux courtiers peuvent réutiliser le même) ; répété dans un fichier : n° d'occurrence
+        const base = 'b:' + (it.account || (it.origin && it.origin.broker) || '') + ':' + it.brokerId; seenB[base] = (seenB[base] || 0) + 1;
+        it.extId = seenB[base] > 1 ? base + '#' + seenB[base] : base; it.legacyExt = it.brokerId; if (seenB[base] > 1) it.repeatedId = true; return;
+      }
       const base = [it.account || '', it.isin || Ledger.norm(it.name || ''), it.payDate, it.currency || '', cents(it.gross), it.tax == null ? '' : cents(it.tax)].join('|');
       seen[base] = (seen[base] || 0) + 1; it.extId = (prefix || 'fp') + ':' + hash(base) + ':' + seen[base];
     });
@@ -133,16 +136,29 @@
      2. identifiant d'ancien format (opts.legacyIds(it) → liste) ou même position + même date + même devise + même brut → adopté (l'ancien versement reçoit l'identifiant) ;
      3. sinon nouveau. Jamais de suppression, jamais de rapprochement « à peu près » entre deux versements réels. */
   function reconcile(state, incoming, opts) {
-    opts = opts || {}; const res = { fresh: [], known: [], updated: [], adopted: [], ignored: [], anomalies: [] };
-    const real = (state.payments || []).filter(isReal), byExt = new Map(); real.forEach((p) => { if (p.extId) byExt.set(p.extId, p); });
-    const used = new Set();
+    opts = opts || {}; const res = { fresh: [], known: [], updated: [], adopted: [], ignored: [], anomalies: [], repeated: 0 };
+    const real = (state.payments || []).filter(isReal), byExt = new Map(), byPrev = new Map(); real.forEach((p) => { if (p.extId) byExt.set(p.extId, p); (p.prevExtIds || []).forEach((x) => byPrev.set(x, p)); });
+    const used = new Set(), accountOf = (p) => { const h = (state.holdings || []).concat(state.archive || []).find((x) => x.id === p.holdingId); return p.account || (h && h.account) || ''; };
+    const ok = (it) => it.payDate && num(it.gross) > 0 && it.holdingId;
+    // versements existants déjà désignés par leur identifiant dans ce fichier : une correction ne peut jamais en prendre un autre ligne
+    const claimed = new Set(); incoming.forEach((it) => { if (ok(it) && byExt.has(it.extId)) claimed.add(byExt.get(it.extId).id); });
+    const core = (x) => [x.holdingId, x.payDate, x.currency || '', cents(x.gross)].join('|');
     incoming.forEach((it) => {
-      const bad = !it.payDate || !(num(it.gross) > 0) || !it.holdingId;
-      if (bad) { res.ignored.push({ item: it, reason: !it.payDate ? 'date manquante' : !(num(it.gross) > 0) ? 'montant brut nul ou manquant' : 'position introuvable' }); return; }
-      let ex = byExt.get(it.extId);
+      if (it.repeatedId) res.repeated++;
+      if (!ok(it)) { res.ignored.push({ item: it, reason: !it.payDate ? 'date manquante' : !(num(it.gross) > 0) ? 'montant brut nul ou manquant' : 'position introuvable' }); return; }
+      let ex = byExt.get(it.extId), how = 'id';
+      if (!ex && it.legacyExt) {        // ancien format : identifiant du courtier sans préfixe de compte, accepté seulement pour le même compte
+        const lx = byExt.get(it.legacyExt); if (lx && !used.has(lx.id) && (lx.holdingId === it.holdingId || accountOf(lx) === (it.account || ''))) { ex = lx; how = 'legacy'; }
+      }
       if (!ex && opts.legacyIds) for (const id of opts.legacyIds(it)) { ex = byExt.get(id); if (ex) break; }
-      let how = 'id';
+      if (!ex && it.brokerId && it.origin && it.origin.broker) {      // même courtier, même identifiant, mais rangé dans un autre compte du même courtier : c'est le même versement (il suit la position désignée)
+        ex = real.find((p) => !used.has(p.id) && p.brokerRef === it.brokerId && p.origin && p.origin.broker === it.origin.broker && p.holdingId !== it.holdingId); if (ex) how = 'relink';
+      }
+      if (!ex && byPrev.has(it.extId)) { res.ignored.push({ item: it, reason: 'version remplacée par une correction ultérieure du courtier' }); return; }
       if (!ex) { ex = real.find((p) => !used.has(p.id) && !p.extId && p.holdingId === it.holdingId && p.payDate === it.payDate && (p.currency || '') === (it.currency || '') && cents(p.gross) === cents(it.gross)); how = 'adopt'; }
+      if (!ex && !it.brokerId) {      // CORRECTION du courtier : même position, date, devise et brut, retenue différente, et l'ancienne ligne n'est plus dans le fichier → elle est remplacée
+        ex = real.find((p) => !used.has(p.id) && !claimed.has(p.id) && p.extId && !/^b:/.test(p.extId) && !p.calculated && core(p) === core(it)); if (ex) how = 'correct';
+      }
       if (!ex) {       // versement CALCULÉ (sans relevé) de la même position, même période : le relevé réel le remplace
         const dd = (s) => Date.parse(s) / 86400000, ref = dd(it.payDate);
         ex = real.find((p) => p.calculated && !used.has(p.id) && p.holdingId === it.holdingId && (p.currency || '') === (it.currency || '') && dateOf(p) && Math.abs(dd(dateOf(p)) - ref) <= 45); if (ex) how = 'calc';
@@ -151,8 +167,12 @@
       if (!ex) { res.fresh.push(it); return; }
       used.add(ex.id);
       const diff = []; if (how === 'calc') diff.push('calculated'); if (cents(ex.gross) !== cents(it.gross)) diff.push('gross'); if ((ex.tax == null) !== (it.tax == null) || (it.tax != null && cents(ex.tax) !== cents(it.tax))) diff.push('tax');
+      if (ex.net != null && it.net != null && cents(ex.net) !== cents(it.net)) diff.push('net');
+      if (ex.currency && it.currency && ex.currency !== it.currency) diff.push('currency');
+      if (ex.qty != null && it.qty != null && Math.abs(num(ex.qty) - num(it.qty)) > 1e-9) diff.push('qty');
       if (ex.payDate !== it.payDate) diff.push('payDate'); if (ex.holdingId !== it.holdingId) diff.push('holdingId');
-      if (how === 'adopt') res.adopted.push({ id: ex.id, item: it }); else if (!diff.length) res.known.push({ id: ex.id, item: it }); else res.updated.push({ id: ex.id, item: it, diff });
+      if (how === 'correct') diff.push('correction');
+      if (how === 'adopt' || (how === 'legacy' && !diff.length)) res.adopted.push({ id: ex.id, item: it }); else if (!diff.length) res.known.push({ id: ex.id, item: it }); else res.updated.push({ id: ex.id, item: it, diff });
     });
     return res;
   }
@@ -178,19 +198,22 @@
     ctx = ctx || {}; const uid = ctx.uid, now = ctx.at || new Date().toISOString(), importId = ctx.importId || null;
     const byId = new Map((state.payments || []).map((p) => [p.id, p]));
     const build = (it) => ({ id: uid(), holdingId: it.holdingId, ticker: it.ticker || '', name: it.name || '', exDate: it.exDate || null, payDate: it.payDate, qty: it.qty == null ? null : it.qty, perShare: it.perShare == null ? null : it.perShare,
-      gross: r2(num(it.gross)), tax: it.tax == null ? null : r2(Math.abs(num(it.tax))), fees: null, net: it.net == null ? null : r2(num(it.net)), currency: it.currency, source: it.source || 'csv', verified: true, extId: it.extId,
+      gross: r2(num(it.gross)), tax: it.tax == null ? null : r2(Math.abs(num(it.tax))), fees: null, net: it.net == null ? null : r2(num(it.net)), currency: it.currency, source: it.source || 'csv', verified: true, extId: it.extId, brokerRef: it.brokerId || undefined,
       amountBasis: it.amountBasis, origin: Object.assign({ importId, at: now }, it.origin || {}) });
     res.fresh.forEach((it) => { state.payments.push(build(it)); });
     res.adopted.forEach(({ id, item }) => { const p = byId.get(id); if (!p) return; p.extId = item.extId; p.origin = p.origin || Object.assign({ importId, at: now }, item.origin || {}); });
     res.updated.forEach(({ id, item, diff }) => {
       const p = byId.get(id); if (!p) return;
-      p.revisions = (p.revisions || []).concat([{ at: now, importId, before: { gross: p.gross, tax: p.tax, net: p.net, payDate: p.payDate, holdingId: p.holdingId } }]);
+      p.revisions = (p.revisions || []).concat([{ at: now, importId, extId: p.extId || null, before: { gross: p.gross, tax: p.tax, net: p.net, payDate: p.payDate, holdingId: p.holdingId, currency: p.currency || null, qty: p.qty == null ? null : p.qty } }]);
+      if (p.extId && p.extId !== item.extId) p.prevExtIds = (p.prevExtIds || []).concat([p.extId]);     // l'ancienne version du relevé n'est pas recréée si on la réimporte
       p.gross = r2(num(item.gross)); p.tax = item.tax == null ? null : r2(Math.abs(num(item.tax))); p.net = item.net == null ? null : r2(num(item.net)); p.payDate = item.payDate; p.extId = item.extId;
+      if (diff.indexOf('currency') >= 0 && item.currency) p.currency = item.currency;
+      if (diff.indexOf('qty') >= 0 && item.qty != null) { p.qty = item.qty; if (item.perShare != null) p.perShare = item.perShare; }
       // même versement (même identifiant du courtier) mais position différente : il suit la position désignée par le fichier (ex. opérations replacées dans le bon portefeuille)
       if (diff.indexOf('calculated') >= 0) { delete p.calculated; delete p.basis; }
       if (diff.indexOf('holdingId') >= 0) { p.holdingId = item.holdingId; if (item.account) p.account = item.account; if (item.ticker) p.ticker = item.ticker; if (item.name) p.name = item.name; }
     });
-    return { fresh: res.fresh.length, known: res.known.length, updated: res.updated.length, adopted: res.adopted.length, ignored: res.ignored.length, anomalies: res.anomalies.length };
+    return { fresh: res.fresh.length, known: res.known.length, updated: res.updated.length, adopted: res.adopted.length, ignored: res.ignored.length, anomalies: res.anomalies.length, repeated: res.repeated || 0 };
   }
 
   /* Délai « détachement → paiement » appris des versements RÉELS de chaque position (médiane des 6 derniers), puis calendrier de paiement recalculé.

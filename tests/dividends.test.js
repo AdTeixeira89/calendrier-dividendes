@@ -195,12 +195,12 @@ t('Données déjà importées avant l\'identifiant stable : adoptées (même pos
   const rep = importStatement(st, stmt([['2026-04-15', 'AAA SA', 'FR0000000011', 'EUR', 10, 3], ['2026-07-15', 'AAA SA', 'FR0000000011', 'EUR', 10, 3]]), 'deg', 'f.csv');
   assert.deepStrictEqual([rep.fresh, rep.known, rep.adopted, st.payments.length], [0, 1, 1, 2], 'ancien identifiant reconnu (1), saisie manuelle identique adoptée (1) : aucun doublon');
   // correction du courtier : même identifiant impossible (le brut fait partie de l'empreinte) → le versement corrigé est un NOUVEAU versement ; la révision ne s'applique qu'à un identifiant courtier identique
-  const tr = [{ account: 'deg', holdingId: 'h', payDate: '2026-09-01', currency: 'EUR', gross: 5, tax: null, net: null, source: 'csv', brokerId: 'uuid-1' }]; D.stableIds(tr, 'csv'); D.applyReconcile(st, D.reconcile(st, tr, {}), { uid, importId: 'a' });
+  const tr = [{ account: 'deg', holdingId: 'h', payDate: '2026-09-01', currency: 'EUR', gross: 5, tax: null, net: null, source: 'csv', brokerId: 'uuid-1', origin: { broker: 'Trade Republic' } }]; D.stableIds(tr, 'csv'); D.applyReconcile(st, D.reconcile(st, tr, {}), { uid, importId: 'a' });
   const fix = [Object.assign({}, tr[0], { gross: 6, tax: 1, net: 5 })]; D.stableIds(fix, 'csv'); const rec = D.reconcile(st, fix, {}); assert.deepStrictEqual([rec.fresh.length, rec.updated.length], [0, 1]);
-  D.applyReconcile(st, rec, { uid, importId: 'b' }); const p = st.payments.find((x) => x.extId === 'uuid-1'); assert.deepStrictEqual([p.gross, p.tax, p.net, p.revisions.length, p.revisions[0].before.gross], [6, 1, 5, 1, 5], 'mise à jour avec historique de révision'); assert.strictEqual(st.payments.length, 3);
+  D.applyReconcile(st, rec, { uid, importId: 'b' }); const p = st.payments.find((x) => x.extId === 'b:deg:uuid-1'); assert.deepStrictEqual([p.gross, p.tax, p.net, p.revisions.length, p.revisions[0].before.gross], [6, 1, 5, 1, 5], 'mise à jour avec historique de révision'); assert.strictEqual(st.payments.length, 3);
   // le même versement réimporté pour une AUTRE position (opérations replacées dans le bon portefeuille) : il suit la position, une seule fois, avec trace
   const moved = [Object.assign({}, tr[0], { account: 'pea', holdingId: 'h2', gross: 6, tax: 1, net: 5 })]; D.stableIds(moved, 'csv'); const rec2 = D.reconcile(st, moved, {}); assert.deepStrictEqual([rec2.fresh.length, rec2.updated.length, rec2.updated[0].diff.indexOf('holdingId') >= 0], [0, 1, true]);
-  D.applyReconcile(st, rec2, { uid, importId: 'c' }); const p2 = st.payments.filter((x) => x.extId === 'uuid-1'); assert.deepStrictEqual([p2.length, p2[0].holdingId, p2[0].account, p2[0].revisions[p2[0].revisions.length - 1].before.holdingId], [1, 'h2', 'pea', 'h'], 'le versement suit la position, sans doublon');
+  D.applyReconcile(st, rec2, { uid, importId: 'c' }); const p2 = st.payments.filter((x) => x.brokerRef === 'uuid-1'); assert.deepStrictEqual([p2.length, p2[0].holdingId, p2[0].account, p2[0].revisions[p2[0].revisions.length - 1].before.holdingId], [1, 'h2', 'pea', 'h'], 'le versement suit la position, sans doublon');
   // lignes invalides : ignorées et signalées
   const bad = [{ account: 'deg', holdingId: 'h', payDate: '', currency: 'EUR', gross: 5, source: 'csv', brokerId: 'z1' }, { account: 'deg', holdingId: 'h', payDate: '2026-01-01', currency: 'EUR', gross: 0, source: 'csv', brokerId: 'z2' }]; const rb = D.reconcile(st, bad, {}); assert.deepStrictEqual([rb.ignored.length, rb.fresh.length], [2, 0]);
 });
@@ -285,9 +285,72 @@ t('20. Analyse des dividendes : droits à chaque détachement (quantité de la v
     // relevé du courtier : 20 mai, brut 111 → remplace le versement calculé
     const inc = [{ account: 'a', holdingId: 'h', isin: 'FR0000120073', name: 'Air Liquide', ticker: 'AI.PA', payDate: '2026-05-20', currency: 'EUR', gross: 122.1, tax: 14.26, net: 107.84, qty: 30, source: 'csv', brokerId: 'brk-1' }]; D.stableIds(inc, 'csv');
     const rec = D.reconcile(st, inc, {}); assert.deepStrictEqual([rec.fresh.length, rec.updated.length], [0, 1], 'remplacement, pas de nouveau versement'); D.applyReconcile(st, rec, { uid, importId: 'i1' });
-    assert.strictEqual(st.payments.length, 1, 'pas de double compte'); const q = st.payments[0]; assert.ok(!q.calculated && !q.basis && q.gross === 122.1 && q.extId === 'brk-1', 'versement réel : brut du relevé, plus marqué calculé');
+    assert.strictEqual(st.payments.length, 1, 'pas de double compte'); const q = st.payments[0]; assert.ok(!q.calculated && !q.basis && q.gross === 122.1 && q.extId === 'b:a:brk-1', 'versement réel : brut du relevé, plus marqué calculé');
     // sans versement calculé : un relevé reste un nouveau versement
     const st2 = { holdings: [{ id: 'h' }], archive: [], payments: [], transactions: [] }; const rec2 = D.reconcile(st2, inc, {}); assert.strictEqual(rec2.fresh.length, 1);
+  });
+})();
+
+/* ---------- PROMPT 2 : import idempotent face aux corrections des courtiers ---------- */
+(function () {
+  let u = 0; const uid = () => 'q' + (++u);
+  const mkState = () => ({ holdings: [{ id: 'h1', isin: 'FR0000000011', name: 'AAA SA', account: 'tr', currency: 'EUR' }, { id: 'h2', isin: 'FR0000000011', name: 'AAA SA', account: 'deg', currency: 'EUR' }], archive: [], payments: [], transactions: [], accounts: [{ id: 'tr', name: 'Trade Republic' }, { id: 'deg', name: 'DEGIRO' }] });
+  const row = (o) => Object.assign({ account: 'tr', holdingId: 'h1', isin: 'FR0000000011', name: 'AAA SA', payDate: '2026-05-05', currency: 'EUR', gross: 100, tax: 30, net: 70, qty: 10, source: 'csv', brokerId: null }, o || {});
+  const run = (st, items, prefix) => { D.stableIds(items, prefix || 'csv'); const rec = D.reconcile(st, items, {}); const rep = D.applyReconcile(st, rec, { uid, importId: 'i' + (++u) }); rep.rec = rec; return rep; };
+  const tot = (st) => { const s = D.summary(st, { convert: (v) => v }); return [s.gross, s.tax, s.net]; };
+
+  t('P2. Relevé corrigé (100 € brut / 30 € retenue → 100 / 25) : l\'ancien versement est REMPLACÉ, jamais doublé', () => {
+    const st = mkState(); run(st, [row()]); assert.deepStrictEqual(tot(st), [100, 30, 70]);
+    const rep = run(st, [row({ tax: 25, net: 75 })]);
+    assert.deepStrictEqual([rep.fresh, rep.updated, st.payments.length], [0, 1, 1], 'un seul versement, mis à jour');
+    assert.deepStrictEqual(tot(st), [100, 25, 75], 'totaux 100 / 25 / 75 (et non 200 / 55 / 145)');
+    const p = st.payments[0]; assert.deepStrictEqual([p.revisions.length, p.revisions[0].before.tax, p.revisions[0].before.net], [1, 30, 70], 'ancienne valeur conservée dans l\'historique');
+    for (let i = 0; i < 3; i++) { const r = run(st, [row({ tax: 25, net: 75 })]); assert.deepStrictEqual([r.fresh, r.updated, st.payments.length], [0, 0, 1], 'réimport du fichier corrigé : rien ne change'); }
+    assert.deepStrictEqual(tot(st), [100, 25, 75]);
+    const back = run(st, [row()]); assert.deepStrictEqual([back.fresh, st.payments.length], [0, 1], 'réimport de l\'ANCIEN fichier : pas de versement recréé'); assert.deepStrictEqual(tot(st), [100, 25, 75], 'la version corrigée n\'est pas écrasée par l\'ancienne');
+  });
+
+  t('P2. Même identifiant courtier chez deux courtiers / deux comptes : deux versements distincts, chacun rapproché de son propre compte', () => {
+    const st = mkState();
+    const a = row({ brokerId: 'ID-1' }), b = row({ account: 'deg', holdingId: 'h2', brokerId: 'ID-1' });
+    run(st, [a]); const rep = run(st, [b]); assert.deepStrictEqual([rep.fresh, rep.updated, st.payments.length], [1, 0, 2], 'ni remplacement ni fusion entre comptes');
+    assert.notStrictEqual(st.payments[0].extId, st.payments[1].extId);
+    assert.deepStrictEqual([run(st, [a]).fresh, run(st, [b]).fresh, st.payments.length], [0, 0, 2], 'réimport : zéro ajout'); assert.deepStrictEqual(tot(st), [200, 60, 140]);
+    // correction chez un seul courtier : seul son versement change
+    const rep2 = run(st, [row({ brokerId: 'ID-1', tax: 25, net: 75 })]); assert.deepStrictEqual([rep2.updated, st.payments.length], [1, 2]); assert.deepStrictEqual(st.payments.map((p) => [p.holdingId, p.tax]).sort(), [['h1', 25], ['h2', 30]]);
+  });
+
+  t('P2. Identifiant courtier répété dans un même fichier : les deux lignes sont conservées et le réimport est stable', () => {
+    const st = mkState(); const mk = () => [row({ brokerId: 'DUP', gross: 10, tax: 1, net: 9 }), row({ brokerId: 'DUP', gross: 20, tax: 2, net: 18 })];
+    const rep = run(st, mk()); assert.deepStrictEqual([rep.fresh, st.payments.length], [2, 2]); assert.notStrictEqual(st.payments[0].extId, st.payments[1].extId);
+    for (let i = 0; i < 3; i++) assert.deepStrictEqual([run(st, mk()).fresh, st.payments.length], [0, 2], 'réimport');
+    assert.strictEqual(run(st, mk()).rec.repeated, 1, 'répétition signalée dans le compte rendu');
+  });
+
+  t('P2. Même fichier réimporté trois fois sans changement : aucun ajout, aucune mise à jour', () => {
+    const st = mkState(); const mk = () => [row({ brokerId: 'A1' }), row({ payDate: '2026-06-05', gross: 50, tax: 5, net: 45 }), row({ payDate: '2026-06-05', gross: 50, tax: 5, net: 45 })];
+    run(st, mk()); const snap = JSON.stringify(st.payments);
+    for (let i = 0; i < 3; i++) { const r = run(st, mk()); assert.deepStrictEqual([r.fresh, r.updated, r.adopted], [0, 0, 0]); }
+    assert.strictEqual(JSON.stringify(st.payments), snap, 'états identiques'); assert.strictEqual(st.payments.length, 3);
+  });
+
+  t('P2. Deux versements légitimes identiques restent tous les deux ; une retenue différente le même jour = nouveau versement si l\'ancien est toujours dans le fichier', () => {
+    const st = mkState(); run(st, [row(), row()]); assert.strictEqual(st.payments.length, 2);
+    const r = run(st, [row(), row(), row({ tax: 25, net: 75 })]); assert.deepStrictEqual([r.fresh, r.updated, st.payments.length], [1, 0, 3], 'les deux anciens sont encore dans le fichier : le 3e est nouveau');
+  });
+
+  t('P2. La comparaison de réimport inclut net, devise et quantité', () => {
+    const st = mkState(); run(st, [row({ brokerId: 'N1' })]);
+    const r1 = run(st, [row({ brokerId: 'N1', net: 69 })]); assert.ok(r1.updated === 1 && r1.rec.updated[0].diff.indexOf('net') >= 0, 'net différent → mise à jour');
+    const r2 = run(st, [row({ brokerId: 'N1', net: 69, qty: 12 })]); assert.ok(r2.updated === 1 && r2.rec.updated[0].diff.indexOf('qty') >= 0, 'quantité différente → mise à jour'); assert.strictEqual(st.payments[0].qty, 12);
+    const r3 = run(st, [row({ brokerId: 'N1', net: 69, qty: 12, currency: 'USD' })]); assert.ok(r3.updated === 1 && r3.rec.updated[0].diff.indexOf('currency') >= 0, 'devise différente → mise à jour'); assert.deepStrictEqual([st.payments[0].currency, st.payments.length], ['USD', 1]);
+    assert.strictEqual(st.payments[0].revisions.length, 3, 'une révision par modification');
+  });
+
+  t('P2. Anciens versements importés avec l\'identifiant courtier non préfixé : adoptés (nouvel identifiant), jamais dupliqués', () => {
+    const st = mkState(); st.payments.push({ id: 'old', holdingId: 'h1', payDate: '2026-05-05', gross: 100, tax: 30, net: 70, currency: 'EUR', source: 'csv', verified: true, extId: 'ID-OLD' });
+    const rep = run(st, [row({ brokerId: 'ID-OLD' })]); assert.deepStrictEqual([rep.fresh, rep.adopted, st.payments.length], [0, 1, 1]); assert.ok(st.payments[0].extId !== 'ID-OLD');
+    assert.deepStrictEqual([run(st, [row({ brokerId: 'ID-OLD' })]).fresh, st.payments.length], [0, 1]);
   });
 })();
 
