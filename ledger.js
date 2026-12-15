@@ -400,16 +400,29 @@
   function corpEntries(state, isin) {
     return (state.corp || []).filter((c) => c.validated !== false && isin && c.isin === isin).map((c) => ({ date: c.date, time: '', type: c.kind, qty: 0, ratio: c.ratio, amt: null, corpId: c.id, source: c.source }));
   }
-  /* Entrées du grand livre d'un actif enregistré : ses transactions + ses opérations sur titres. Montants dans UNE devise (celle de la première opération). */
-  function entriesFor(state, inst) {
-    const txs = (state.transactions || []).filter((t) => t.holdingId === inst.id && (t.type === 'buy' || t.type === 'sell') && t.date && !t.splitPair);      // une paire « split » validée est représentée par l'opération sur titres
+  /* Entrées du grand livre d'un actif enregistré : ses transactions + ses opérations sur titres. Montants dans UNE devise (celle de la première opération).
+     Option { cur, rate } (réconciliation) : chaque opération reste dans sa devise d'origine et n'est JAMAIS ignorée pour cause de devise ; son montant est converti dans la devise `cur`
+     au taux de SON jour : taux saisi sur l'opération (fxEUR, unités de devise pour 1 €) sinon taux historique rate(devise, date) fourni (BCE, estimé) ; sans taux, montant inconnu (signalé).
+     Une opération marquée « exclue » (motif obligatoire) n'entre pas dans le grand livre. */
+  function entriesFor(state, inst, opts) {
+    const conv = !!(opts && typeof opts.rate === 'function');
+    const txs = (state.transactions || []).filter((t) => t.holdingId === inst.id && (t.type === 'buy' || t.type === 'sell') && t.date && !t.splitPair && !t.excluded);      // une paire « split » validée est représentée par l'opération sur titres
     const cc = (t) => t.acctCur || t.currency || 'EUR';
-    const first = txs.slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))[0], cur = first ? cc(first) : 'EUR';
+    const first = txs.slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))[0], cur = conv && opts.cur ? opts.cur : (first ? cc(first) : 'EUR');
+    const unconverted = []; let fxSrc = null;
+    const perEur = (c, t, own) => { if (c === 'EUR') return { r: 1, src: null }; if (own && Number(t.fxEUR) > 0) return { r: Number(t.fxEUR), src: 'saisi' }; const r = Number(opts.rate(c, t.date)); return r > 0 ? { r, src: 'bce' } : null; };
     const entries = txs.map((t) => {
-      const amt = cc(t) !== cur ? null : txAmount(t);
-      return { id: t.id, date: t.date, time: t.time || '', type: t.corp ? (t.type === 'buy' ? 'grant' : 'retire') : t.type, qty: Number(t.qty), amt: t.corp ? 0 : amt, fees: Number(t.fees || 0), tx: t };
+      let amt = null, k = 1;
+      if (t.corp) amt = 0;
+      else if (cc(t) === cur) amt = txAmount(t);
+      else if (conv) {
+        const a = txAmount(t), f = perEur(cc(t), t, true), to = perEur(cur, t, false);
+        if (a != null && f && to) { k = to.r / f.r; amt = a * k; [f.src, to.src].forEach((x) => { if (x === 'bce') fxSrc = 'bce'; else if (x === 'saisi' && fxSrc !== 'bce') fxSrc = 'saisi'; }); }
+        else if (a != null) unconverted.push(t.id);
+      }
+      return { id: t.id, date: t.date, time: t.time || '', type: t.corp ? (t.type === 'buy' ? 'grant' : 'retire') : t.type, qty: Number(t.qty), amt: t.corp ? 0 : amt, fees: Number(t.fees || 0) * k, tx: t };
     }).concat(corpEntries(state, holdingIsin(inst)));
-    return { entries, cur, txs };
+    return { entries, cur, txs, unconverted, fxSrc };
   }
 
   /* Positions réelles de référence : relevé de portefeuille DEGIRO chargé (mode « file ») ou, à défaut, positions saisies / importées
@@ -1289,7 +1302,90 @@
     return out;
   }
 
-  root.Ledger = { txFromRows, classifyRow, reappeared, closeReappeared, norm, isISIN, inferDecimal, parseNumber, parseDate, parseTime, inferDateOrder, roleOf, detect, parseOps, assignIds, fingerprint, run, splitFactor, plan, apply, orderKey, otherKind, qtyEq,
+  /* ===================================================================
+     RÉCONCILIATION DES POSITIONS (audit) : l'utilisateur décide, l'application journalise.
+     - Jamais de correction automatique ni silencieuse : aucune de ces actions ne modifie la quantité ni le PRU STOCKÉS de la position.
+     - Chaque action exige un MOTIF (sauf l'ouverture : « saisie manuelle d'ouverture »), est datée, consignée dans h.recon.history et RÉVERSIBLE (reconUndo).
+     - Une position « acceptée » le reste tant que sa signature (quantité, PRU, opérations, opérations sur titres) ne change pas ; tout changement la rouvre.
+     Actions : accept (how : history_incomplete | declared | pru_estimated | pru_gap | other), missing_sale, transfer_out, transfer_in, grant, exclude,
+               fill_amount, set_fx, opening.
+     =================================================================== */
+  function reconSig(state, h) {
+    const rows = (state.transactions || []).filter((t) => t.holdingId === h.id).map((t) => [t.id, t.date, t.type, t.qty, t.price, t.fees, t.amountAcct, t.acctCur || t.currency, t.excluded ? 1 : 0, t.fxEUR == null ? '' : t.fxEUR, t.corp ? 1 : 0].join(':')).sort();
+    const corp = corpEntries(state, holdingIsin(h)).map((c) => [c.corpId, c.date, c.type, c.ratio].join(':')).sort();
+    const k = [h.quantity, h.avgCost, h.costCurrency || h.currency || '', rows.join('|'), corp.join('|')].join('#');
+    return hash32(k, 2166136261).toString(36) + hash32(k, 0x9e3779b1).toString(36);
+  }
+  /* null : jamais acceptée · 'reopened' : acceptée puis modifiée (dossier rouvert) · sinon le type d'acceptation (history_incomplete, declared, pru_estimated, pru_gap, other). */
+  function reconKind(state, h) { const a = h && h.recon && h.recon.accepted; if (!a) return null; return a.sig === reconSig(state, h) ? (a.how || 'other') : 'reopened'; }
+  const RECON_KINDS = ['accept', 'missing_sale', 'transfer_out', 'transfer_in', 'grant', 'exclude', 'fill_amount', 'set_fx', 'opening'];
+  const ACCEPT_HOW = ['history_incomplete', 'declared', 'pru_estimated', 'pru_gap', 'other'];
+  function reconApply(state, id, a, deps) {
+    const err = (error) => ({ ok: false, error });
+    const h = (state.holdings || []).find((x) => x.id === id); if (!h) return err('Position introuvable.');
+    a = a || {}; deps = deps || {}; const kind = a.kind, today = deps.today || new Date().toISOString().slice(0, 10), at = deps.now || new Date().toISOString(), uid = deps.uid;
+    if (RECON_KINDS.indexOf(kind) < 0) return err('Action inconnue.');
+    const OPEN_NOTE = 'saisie manuelle d\'ouverture', reason = String(a.reason || '').trim() || (kind === 'opening' ? 'Saisie manuelle d\'ouverture' : '');
+    if (!reason) return err('Un motif est obligatoire : indiquez pourquoi.');
+    const nz = (v) => (v === '' || v == null ? null : Number(v)), dateOk = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) && d <= today;
+    const entry = { id: uid(), kind, how: null, at, date: today, reason, txIds: [], prev: [] };
+    const cur = a.currency || h.costCurrency || h.currency || 'EUR', ids = { ticker: h.displayTicker || h.ticker, name: h.name || '', isin: h.isin || '' };
+    const created = [];
+    const mine = (txId) => (state.transactions || []).find((t) => t.id === txId && t.holdingId === h.id);
+    const mkTx = (type, extra, qty, price, amount, fees) => Object.assign({ id: uid(), holdingId: h.id, date: a.date, time: '', type, qty, price: price == null ? null : price, fees: fees || 0, currency: cur, amountAcct: amount == null ? null : amount, acctCur: cur, source: 'reconciliation', recon: entry.id, note: reason }, ids, extra || {});
+    const qty = nz(a.qty), price = nz(a.price), fees = nz(a.fees) || 0, amtIn = nz(a.amount);
+    const needQtyDate = () => (!dateOk(a.date) ? 'Date invalide (vide ou dans le futur).' : !(qty > 0) ? 'Indiquez une quantité supérieure à zéro.' : null);
+    const total = (type) => (amtIn != null ? r2(amtIn) : price != null ? r2(type === 'buy' ? qty * price + fees : qty * price - fees) : null);
+    let e;
+    if (kind === 'accept') {
+      const how = ACCEPT_HOW.indexOf(a.how) >= 0 ? a.how : 'other', method = String(a.method || '').trim();
+      if (how === 'pru_estimated' && !method) return err('Choisissez la méthode du PRU estimé (ex. PRU déclaré par le courtier).');
+      entry.how = how; entry.prevAccepted = h.recon && h.recon.accepted ? h.recon.accepted : null;
+      h.recon = h.recon || { accepted: null, history: [] };
+      h.recon.accepted = { how, reason, date: today, at, sig: reconSig(state, h), method: method || null };
+    } else if (kind === 'missing_sale') {
+      if ((e = needQtyDate())) return err(e); created.push(mkTx('sell', null, qty, price, total('sell'), fees));
+    } else if (kind === 'transfer_out') {
+      if ((e = needQtyDate())) return err(e); created.push(mkTx('sell', { corp: true, transfer: 'out' }, qty, null, 0, 0));
+    } else if (kind === 'grant') {
+      if ((e = needQtyDate())) return err(e); created.push(mkTx('buy', { corp: true, freeShares: true, loyalty: a.loyalty === true ? true : undefined }, qty, null, 0, 0));
+    } else if (kind === 'transfer_in') {
+      if ((e = needQtyDate())) return err(e); created.push(mkTx('buy', { transfer: 'in' }, qty, price, total('buy'), fees));
+    } else if (kind === 'opening') {
+      if ((e = needQtyDate())) return err(e);
+      if (amtIn == null && price == null) return err('Indiquez le prix ou le montant total de l\'ouverture (rien n\'est deviné).');
+      created.push(mkTx('buy', { opening: true, manualOpening: true, note: OPEN_NOTE + (reason !== 'Saisie manuelle d\'ouverture' ? ' — ' + reason : '') }, qty, price, total('buy'), fees));
+    } else if (kind === 'exclude') {
+      const t = mine(a.txId); if (!t) return err('Opération introuvable.');
+      entry.prev.push({ txId: t.id, fields: {}, missing: ['excluded'] }); t.excluded = { reason, at, date: today }; entry.txIds.push(t.id);
+    } else if (kind === 'fill_amount') {
+      const t = mine(a.txId); if (!t) return err('Opération introuvable.');
+      if (t.amountAcct != null && t.amountAcct !== '') return err('Cette opération a déjà un montant.');
+      if (!(amtIn != null && amtIn >= 0) && !(price != null && price >= 0)) return err('Indiquez le prix unitaire ou le montant total (rien n\'est deviné).');
+      entry.prev.push({ txId: t.id, fields: { amountAcct: t.amountAcct == null ? null : t.amountAcct, price: t.price == null ? null : t.price }, missing: t.manualFix === undefined ? ['manualFix'] : [] });
+      if (amtIn != null && amtIn >= 0) t.amountAcct = r2(amtIn); else { t.price = price; t.amountAcct = r2(t.type === 'buy' ? Number(t.qty) * price + Number(t.fees || 0) : Number(t.qty) * price - Number(t.fees || 0)); }
+      t.manualFix = true; entry.txIds.push(t.id);
+    } else if (kind === 'set_fx') {
+      const t = mine(a.txId), rate = nz(a.rate); if (!t) return err('Opération introuvable.');
+      if (!(rate > 0)) return err('Indiquez un taux de change supérieur à zéro (unités de la devise de l\'opération pour 1 €).');
+      entry.prev.push({ txId: t.id, fields: t.fxEUR === undefined ? {} : { fxEUR: t.fxEUR }, missing: t.fxEUR === undefined ? ['fxEUR'] : [] }); t.fxEUR = rate; entry.txIds.push(t.id);
+    }
+    created.forEach((t) => { state.transactions = state.transactions || []; state.transactions.push(t); entry.txIds.push(t.id); entry.created = (entry.created || []).concat(t.id); });
+    h.recon = h.recon || { accepted: null, history: [] }; h.recon.history = h.recon.history || []; h.recon.history.push(entry);
+    return { ok: true, entryId: entry.id, txIds: entry.txIds.slice() };
+  }
+  /* Annule une rectification : opérations créées supprimées, champs restaurés, acceptation retirée. Le journal conserve la trace (entrée marquée « annulée »). */
+  function reconUndo(state, id, entryId, deps) {
+    const err = (error) => ({ ok: false, error });
+    const h = (state.holdings || []).find((x) => x.id === id); if (!h || !h.recon) return err('Position introuvable.');
+    const en = (h.recon.history || []).find((x) => x.id === entryId); if (!en) return err('Rectification introuvable.'); if (en.undone) return err('Cette rectification est déjà annulée.');
+    if (en.kind === 'accept') h.recon.accepted = en.prevAccepted || null;
+    if (en.created && en.created.length) { const set = new Set(en.created); state.transactions = (state.transactions || []).filter((t) => !set.has(t.id)); }
+    (en.prev || []).forEach((p) => { const t = (state.transactions || []).find((x) => x.id === p.txId); if (!t) return; Object.keys(p.fields || {}).forEach((k) => { t[k] = p.fields[k]; }); (p.missing || []).forEach((k) => { delete t[k]; }); });
+    en.undone = (deps && deps.now) || new Date().toISOString(); return { ok: true };
+  }
+
+  root.Ledger = { txFromRows, classifyRow, reappeared, closeReappeared, norm, isISIN, inferDecimal, parseNumber, parseDate, parseTime, inferDateOrder, roleOf, detect, parseOps, assignIds, fingerprint, run, splitFactor, plan, apply, orderKey, otherKind, qtyEq, reconSig, reconKind, reconApply, reconUndo,
     purchaseSummary, addPurchase, recordBuy, recordFreeShares, alignToLedger, removePurchase, txAmount, recordSale, groupDividends, statementDividends, legacyStatementId, auditPayments, applyAudit, holdingIsin, canon, entriesFor, corpEntries, referenceOf, verdict, reevaluate, addCorp, mergeInstruments, demote, archiveKept, liquidateArchived, promote, parsePositions, diagnose, previewMove, moveTransactions, findDuplicateTx, removeDuplicateTx, qtyNear, pruNear, marginOf, findSplitPairs, applySplitPair, findDuplicatePayments, mergeDuplicatePayments };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Ledger;
 })(typeof self !== 'undefined' ? self : this);

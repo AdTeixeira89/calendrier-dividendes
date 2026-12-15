@@ -21,6 +21,7 @@
     pru_uncomputable: 'PRU non vérifiable : montants manquants dans l\'historique (achat sans prix ou en autre devise)',
     cost_currency: 'Mêmes chiffres mais devise du PRU différente de celle du grand livre : libellé de devise suspect'
   };
+  const STATUS_LABEL = { coherent: 'Cohérente', reconcile: 'À réconcilier', accepted: 'Acceptée' };
   const near = (d1, d2) => Math.abs(Date.parse(d1) - Date.parse(d2)) < 5 * 86400000;
   /* Rapport simple entier proche de 1/ratio ou ratio (split ou regroupement probable) */
   function ratioHint(a, b) {
@@ -30,8 +31,25 @@
     return null;
   }
 
-  function auditOne(state, h, kind, ref) {
-    const { entries, cur, txs } = Ledger.entriesFor(state, h);
+  /* Cause probable d'un petit écart de PRU (jamais une correction : une explication). */
+  function pruCause(entries, led, storedPru, txs) {
+    const noFee = Ledger.run(entries.map((e) => (e.type === 'buy' && e.amt != null && e.fees ? Object.assign({}, e, { amt: e.amt - e.fees }) : e)));
+    const pct = led.pru > 0 ? (storedPru - led.pru) / led.pru : null;
+    if (noFee.pru != null && led.pru != null && Math.abs(storedPru - noFee.pru) < Math.abs(storedPru - led.pru) && Math.abs(storedPru - noFee.pru) <= Math.max(0.005, noFee.pru * 0.005)) return { cause: 'fees', pct, text: 'Frais d\'achat non inclus dans le PRU stocké (le courtier ne les compte pas) : le grand livre les ajoute au coût.' };
+    const free = txs.filter((t) => t.corp).length; if (free) return { cause: 'free', pct, text: 'Livraison gratuite ou mouvement de titres sans montant (' + free + ') : le courtier et l\'historique ne le valorisent pas de la même façon.' };
+    if (pct != null && Math.abs(pct) <= 0.005) return { cause: 'rounding', pct, text: 'Arrondi à l\'import (prix ou quantités arrondis par le courtier).' };
+    return { cause: 'unknown', pct, text: 'Écart sans cause identifiée par l\'historique (frais, titres gratuits, arrondi écartés).' };
+  }
+  const fmt = (x, d) => String(Math.round(x * Math.pow(10, d)) / Math.pow(10, d)).replace('.', ',');
+
+  function auditOne(state, h, kind, ref, o) {
+    o = o || {};
+    let { entries, cur, txs, unconverted, fxSrc } = Ledger.entriesFor(state, h);
+    const cc0 = (t) => t.acctCur || t.currency || 'EUR';
+    const storedCostCur0 = h.costCurrency || h.currency || 'EUR';
+    // devises mélangées : chaque opération est conservée dans sa devise et convertie à son propre taux (saisi, sinon BCE du jour) vers la devise du PRU ; aucune n'est ignorée
+    const conv = typeof o.rate === 'function' && new Set(txs.map(cc0)).size > 1;
+    if (conv) ({ entries, cur, txs, unconverted, fxSrc } = Ledger.entriesFor(state, h, { cur: storedCostCur0, rate: o.rate }));
     const allTx = (state.transactions || []).filter((t) => t.holdingId === h.id);
     const trade = allTx.filter((t) => t.type === 'buy' || t.type === 'sell');
     const undated = trade.filter((t) => !t.date).length, otherTypes = allTx.length - trade.length;
@@ -43,7 +61,8 @@
       storedQty, storedPru, derived: h.derived === true, manual: h.manual === true, source: h.source || null, addedAt: h.addedAt || null,
       ops: txs.length, corpOps: entries.length - txs.length, zeroOps: txs.filter((t) => t.corp).length, openingOps: txs.filter((t) => t.opening).length,
       ledgerQty: null, ledgerPru: null, ledgerCost: null, qtyDiff: null, pruDiff: null, pruDiffPct: null, pruComparable: false,
-      category: 'coherent', reasons: [], hints: [], anomalies: [], refQty: ref && ref.rec ? ref.rec.qty : null, refMode: ref ? ref.mode : null, rows: []
+      category: 'coherent', status: 'coherent', needs: [], todo: '', accepted: null, reopened: false, pruNote: null, explained: false, pruFx: fxSrc || null, pruEstimated: false, fxConverted: conv,
+      reasons: [], hints: [], anomalies: [], refQty: ref && ref.rec ? ref.rec.qty : null, refMode: ref ? ref.mode : null, rows: []
     };
     if (undated) rec.anomalies.push(undated + ' opération(s) sans date : ignorée(s) par le grand livre');
     if (otherTypes) rec.anomalies.push(otherTypes + ' enregistrement(s) rattaché(s) à la position qui ne sont ni achat ni vente (non pris en compte)');
@@ -52,8 +71,9 @@
       if (rec.derived) rec.anomalies.push('Position marquée « issue d\'un import » mais sans aucune opération enregistrée');
       if (rec.corpOps) rec.anomalies.push(rec.corpOps + ' opération(s) sur titres validée(s) sans achat ni vente associé');
       if (!storedPru) rec.anomalies.push('Aucun PRU enregistré');
+      if (storedQty > 0) rec.needs.push({ code: 'no_ops', text: 'Aucune opération dans l\'historique : saisissez l\'opération d\'ouverture (date, quantité, prix ou montant, frais) ou marquez la position « importée sans historique, PRU déclaré ».' });
       if (ref && ref.rec) rec.hints.push('Relevé de référence : ' + ref.rec.qty + ' titre(s)' + (Math.abs(ref.rec.qty - storedQty) > 1e-6 * Math.max(1, storedQty) ? ' (≠ quantité stockée ' + storedQty + ')' : ' (= quantité stockée)') + '.');
-      return rec;
+      return finish(state, h, rec);
     }
     const led = Ledger.run(entries);
     rec.ledgerQty = led.qty; rec.ledgerPru = led.pru; rec.ledgerCost = led.cost;
@@ -66,7 +86,9 @@
     const noAmt = entries.filter((e) => (e.type === 'buy' || e.type === 'sell') && e.amt == null).length;
     if (led.costUnknown) rec.anomalies.push(led.costUnknown + ' achat(s) sans montant exploitable (PRU non calculable)');
     else if (noAmt) rec.anomalies.push(noAmt + ' opération(s) sans montant exploitable (résultat réalisé inconnu)');
-    const mixed = txs.filter((t) => (t.acctCur || t.currency || 'EUR') !== cur).length; if (mixed) rec.anomalies.push(mixed + ' opération(s) dans une autre devise que la première (' + cur + ') : montants ignorés par le grand livre');
+    const mixed = txs.filter((t) => (t.acctCur || t.currency || 'EUR') !== cur).length;
+    if (mixed && conv) rec.anomalies.push(mixed + ' opération(s) en autre devise que le PRU (' + cur + ') : conservée(s) dans leur devise d\'origine, convertie(s) à leur propre taux' + (unconverted.length ? ' ; ' + unconverted.length + ' sans taux disponible (signalée(s))' : fxSrc === 'bce' ? ' (taux BCE du jour de l\'opération : estimation)' : ' (taux saisi)') + '.');
+    else if (mixed) rec.anomalies.push(mixed + ' opération(s) dans une autre devise que la première (' + cur + ') : montants ignorés par le grand livre');
     if (led.cycles > 1) rec.anomalies.push(led.cycles + ' cycles d\'achat/vente totale dans l\'historique');
     if (rec.openingOps) rec.anomalies.push(rec.openingOps + ' opération(s) d\'ouverture approximative');
     // PRU comparable ?
@@ -86,6 +108,8 @@
       if (!Ledger.pruNear(storedPru, led.pru, state)) rec.reasons.push('pru');          // marge d'erreur réglable (Paramètres) : 3 % par défaut
     }
     if (rec.reasons.length) rec.category = 'divergent';
+    // petit écart de PRU (sous le seuil) : expliqué par sa cause probable, pas une erreur
+    if (rec.pruComparable && storedPru !== null && led.pru > 0 && Math.abs(rec.pruDiffPct) >= 0.0005) rec.pruNote = pruCause(entries, led, storedPru, txs);
     // aides au diagnostic (opérations manquantes ou causes probables)
     if (!qtyOk) {
       if (rec.qtyDiff > 0) rec.hints.push('La position stockée compte ' + rec.qtyDiff + ' titre(s) de plus que l\'historique : achat, livraison ou transfert entrant absent de l\'historique, ou split non validé.');
@@ -107,6 +131,22 @@
     }
     if (rec.reasons.indexOf('pru') >= 0 && qtyOk) rec.hints.push('Quantités identiques mais PRU différents : prix saisi à la main, frais ou devise différents, ou opérations manquantes à prix distinct.');
     if (rec.reasons.indexOf('pru_missing_stored') >= 0) rec.hints.push('Le grand livre permet de calculer ' + (led.pru === null ? '' : r2(led.pru)) + ' ' + cur + ' ; la position n\'a pas de PRU enregistré.');
+    // ce que l'utilisateur doit saisir (action précise) pour chaque motif
+    const R = rec.reasons, need = (code, text, extra) => rec.needs.push(Object.assign({ code, text }, extra || {}));
+    if (R.indexOf('negative') >= 0) need('negative', 'Les sorties dépassent les titres connus : il manque une entrée (achat, transfert entrant, livraison gratuite) ou une sortie est en trop (à exclure avec un motif).');
+    if (R.indexOf('qty') >= 0) need('qty_gap', rec.qtyDiff < 0
+      ? 'Le grand livre compte ' + fmt(Math.abs(rec.qtyDiff), 6) + ' titre(s) de plus que la position : saisissez la vente, la sortie ou le transfert sortant manquant, excluez l\'opération en trop, ou acceptez l\'écart avec un motif si l\'historique est incomplet.'
+      : 'La position compte ' + fmt(rec.qtyDiff, 6) + ' titre(s) de plus que l\'historique : saisissez l\'achat, le transfert entrant ou la livraison gratuite manquant, ou acceptez l\'écart avec un motif si l\'historique est incomplet.', { diff: rec.qtyDiff });
+    if (R.indexOf('pru_uncomputable') >= 0) {
+      const noAmtTx = txs.filter((t) => t.type === 'buy' && !t.corp && Ledger.txAmount(t) == null).map((t) => t.id);
+      const forTx = unconverted.slice();
+      if (noAmtTx.length) need('no_amount', noAmtTx.length + ' achat(s) sans prix ni montant : saisissez le prix unitaire ou le montant total (une seule fois, il est mémorisé et le PRU recalculé), ou choisissez « PRU estimé » avec une méthode.', { txIds: noAmtTx });
+      if (forTx.length || (!conv && txs.some((t) => cc0(t) !== cur))) need('foreign', (forTx.length || txs.filter((t) => cc0(t) !== cur).length) + ' opération(s) en autre devise sans taux de change : saisissez le taux (unités de la devise pour 1 €) ou le montant converti.', { txIds: forTx.length ? forTx : txs.filter((t) => cc0(t) !== cur).map((t) => t.id) });
+      if (!noAmtTx.length && !forTx.length && !(!conv && txs.some((t) => cc0(t) !== cur))) need('pru_uncomputable', 'PRU non vérifiable : des montants manquent dans l\'historique.');
+    }
+    if (R.indexOf('pru') >= 0) { const c = pruCause(entries, led, storedPru, txs); rec.pruNote = c; need('pru_gap', 'PRU stocké ' + fmt(storedPru, 4) + ' ≠ grand livre ' + fmt(led.pru, 4) + ' (écart ' + fmt(rec.pruDiffPct * 100, 1) + ' %). Cause probable : ' + c.text + ' Acceptez l\'écart avec un motif, ou corrigez le PRU dans la fiche.'); }
+    if (R.indexOf('pru_missing_stored') >= 0) need('pru_missing', 'Aucun PRU enregistré sur la position : le grand livre calcule ' + (led.pru === null ? '—' : fmt(led.pru, 4)) + ' ' + cur + '. Renseignez-le dans la fiche, ou acceptez avec un motif.');
+    if (R.indexOf('cost_currency') >= 0) need('cost_currency', 'Mêmes chiffres mais devise du PRU stocké (' + storedCostCur + ') différente de celle des opérations (' + cur + ') : corrigez la devise dans la fiche, ou acceptez avec un motif.');
     // détail du grand livre (toujours fourni pour les divergentes ; les autres catégories n'en ont pas besoin)
     if (rec.category === 'divergent') {
       rec.rows = led.rows.map((r) => {
@@ -117,6 +157,17 @@
           extId: t && t.extId ? String(t.extId) : null, qtyAfter: r.qtyAfter, costAfter: r.costAfter, pruAfter: r.pruAfter, realized: r.realized == null ? null : r.realized, issue: r.issue || null };
       });
     }
+    return finish(state, h, rec);
+  }
+
+  /* Statut à trois états : Cohérente · À réconcilier (action précise demandée) · Acceptée avec motif daté (tant que rien ne change). */
+  function finish(state, h, rec) {
+    const sig = Ledger.reconSig(state, h), acc = h.recon && h.recon.accepted;
+    rec.todo = rec.needs.map((n) => n.text).join(' ');
+    if (!rec.needs.length) { rec.status = 'coherent'; rec.explained = !!rec.pruNote; }
+    else if (acc && acc.sig === sig) { rec.status = 'accepted'; rec.accepted = { how: acc.how, reason: acc.reason, date: acc.date, method: acc.method || null }; rec.pruEstimated = acc.how === 'pru_estimated'; }
+    else { rec.status = 'reconcile'; rec.reopened = !!acc; if (acc) rec.todo = 'Dossier rouvert : la position ou son historique a changé depuis l\'acceptation du ' + acc.date + '. ' + rec.todo; }
+    rec.recon = { entries: ((h.recon && h.recon.history) || []).map((e) => ({ id: e.id, kind: e.kind, how: e.how || null, date: e.date, reason: e.reason, undone: e.undone || null, txIds: e.txIds || [] })) };
     return rec;
   }
 
@@ -124,17 +175,18 @@
   function positions(state, o) {
     o = o || {};
     const accName = new Map((state.accounts || []).map((a) => [a.id, a.name]));
-    const out = { generatedAt: o.now || null, totals: { positions: 0, coherent: 0, noOps: 0, divergent: 0, ops: 0, byReason: {}, byAccount: [] }, coherent: [], noOps: [], divergent: [], archiveWithBalance: [], reasonLabels: MOTIFS, typeLabels: TYPE_LABEL };
+    const out = { generatedAt: o.now || null, totals: { positions: 0, coherent: 0, noOps: 0, divergent: 0, ops: 0, byReason: {}, byAccount: [], status: { coherent: 0, reconcile: 0, accepted: 0 } }, holdings: [], status: { coherent: [], reconcile: [], accepted: [] }, coherent: [], noOps: [], divergent: [], archiveWithBalance: [], reasonLabels: MOTIFS, typeLabels: TYPE_LABEL };
     const byAcc = new Map();
     (state.holdings || []).forEach((h) => {
       const ref = (() => { try { const r = Ledger.referenceOf(state, h.account), k = Ledger.canon(state.isinAlias || {}, Ledger.holdingIsin(h)); return { mode: r.mode, rec: r.mode === 'file' && r.map && k ? r.map.get(k) || null : null }; } catch (e) { return null; } })();
-      const rec = auditOne(state, h, 'holding', ref); rec.accountName = accName.get(rec.account) || '—';
-      out[rec.category].push(rec); out.totals.positions++; out.totals[rec.category]++; out.totals.ops += rec.ops;
+      const rec = auditOne(state, h, 'holding', ref, o); rec.accountName = accName.get(rec.account) || '—';
+      out[rec.category].push(rec); out.holdings.push(rec); out.status[rec.status].push(rec); out.totals.status[rec.status]++; out.totals.positions++; out.totals[rec.category]++; out.totals.ops += rec.ops;
       rec.reasons.forEach((r) => { out.totals.byReason[r] = (out.totals.byReason[r] || 0) + 1; });
       const a = byAcc.get(rec.account) || { id: rec.account, name: rec.accountName, coherent: 0, noOps: 0, divergent: 0 }; a[rec.category]++; byAcc.set(rec.account, a);
     });
     out.totals.byAccount = Array.from(byAcc.values());
     const key = (a, b) => (a.name || '').localeCompare(b.name || '');
+    out.status.coherent.sort(key); out.status.accepted.sort(key); out.status.reconcile.sort((a, b) => Math.abs(b.qtyDiff || 0) - Math.abs(a.qtyDiff || 0) || key(a, b));
     out.coherent.sort(key); out.noOps.sort(key); out.divergent.sort((a, b) => Math.abs(b.qtyDiff || 0) - Math.abs(a.qtyDiff || 0) || key(a, b));
     // positions clôturées dont le grand livre indique encore des titres (information : hors des trois catégories demandées)
     (state.archive || []).filter((a) => !a.statementOnly).forEach((a) => {
@@ -149,10 +201,10 @@
   const csvText = (head, rows) => '﻿' + [head].concat(rows).map((r) => r.map(csvCell).join(';')).join('\r\n') + '\r\n';
   const nf = (x, d) => (x == null ? '' : String(Math.round(x * Math.pow(10, d == null ? 6 : d)) / Math.pow(10, d == null ? 6 : d)).replace('.', ','));
   function summaryCsv(rep) {
-    const head = ['Catégorie', 'Position', 'ISIN', 'Portefeuille', 'Devise cotation', 'Devise PRU stocké', 'Devise grand livre', 'Quantité stockée', 'Quantité grand livre', 'Écart quantité', 'PRU stocké', 'PRU grand livre', 'Écart PRU', 'Écart PRU %', 'Opérations', 'Motifs', 'Pistes', 'Anomalies'];
+    const head = ['Catégorie', 'Position', 'ISIN', 'Portefeuille', 'Devise cotation', 'Devise PRU stocké', 'Devise grand livre', 'Quantité stockée', 'Quantité grand livre', 'Écart quantité', 'PRU stocké', 'PRU grand livre', 'Écart PRU', 'Écart PRU %', 'Opérations', 'Motifs', 'Pistes', 'Anomalies', 'Statut', 'Action à faire', 'Acceptation (motif, date)', 'Écart de PRU expliqué'];
     const cat = { coherent: 'Cohérente', noOps: 'Sans opérations', divergent: 'Divergente' };
     const rows = [];
-    ['divergent', 'noOps', 'coherent'].forEach((k) => rep[k].forEach((p) => rows.push([cat[k], p.name, p.isin, p.accountName, p.priceCur, p.storedCostCur, p.ledgerCur, nf(p.storedQty, 8), nf(p.ledgerQty, 8), nf(p.qtyDiff, 8), nf(p.storedPru, 6), nf(p.ledgerPru, 6), nf(p.pruDiff, 6), p.pruDiffPct == null ? '' : nf(p.pruDiffPct * 100, 2), p.ops, p.reasons.map((r) => MOTIFS[r]).join(' | '), p.hints.join(' | '), p.anomalies.join(' | ')])));
+    ['divergent', 'noOps', 'coherent'].forEach((k) => rep[k].forEach((p) => rows.push([cat[k], p.name, p.isin, p.accountName, p.priceCur, p.storedCostCur, p.ledgerCur, nf(p.storedQty, 8), nf(p.ledgerQty, 8), nf(p.qtyDiff, 8), nf(p.storedPru, 6), nf(p.ledgerPru, 6), nf(p.pruDiff, 6), p.pruDiffPct == null ? '' : nf(p.pruDiffPct * 100, 2), p.ops, p.reasons.map((r) => MOTIFS[r]).join(' | '), p.hints.join(' | '), p.anomalies.join(' | '), STATUS_LABEL[p.status] + (p.explained ? ', écart expliqué' : ''), p.status === 'reconcile' ? p.todo : '', p.accepted ? p.accepted.reason + ' (' + p.accepted.date + ')' : '', p.pruNote ? p.pruNote.text : ''])));
     return csvText(head, rows);
   }
   function detailCsv(rep) {
@@ -162,6 +214,6 @@
     return csvText(head, rows);
   }
 
-  root.Audit = { positions, summaryCsv, detailCsv, MOTIFS, TYPE_LABEL };
+  root.Audit = { positions, summaryCsv, detailCsv, MOTIFS, TYPE_LABEL, STATUS_LABEL };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Audit;
 })(typeof self !== 'undefined' ? self : this);

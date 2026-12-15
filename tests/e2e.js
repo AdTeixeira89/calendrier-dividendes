@@ -1999,7 +1999,7 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
       await p.evaluate(() => go('settings')); await p.waitForSelector('#sAudit', { state: 'attached' }); await p.evaluate(() => { const d = document.querySelector('#sAdv'); if (d) d.open = true; }); await p.click('#sAudit'); await p.waitForSelector('.stat-chip');
       const txt = (await p.locator('.modal').innerText()).replace(/\s+/g, ' ');
       ok(/Rapport en lecture seule/i.test(txt) && /Rien n'est modifié/i.test(txt), 'bandeau de lecture seule');
-      const chips = await p.locator('.stat-chip b').allInnerTexts(); eq(chips.slice(0, 4), ['4', '1', '1', '2'], 'positions 4 / cohérentes 1 / sans opérations 1 / divergentes 2');
+      const chips = await p.locator('.stat-chip b').allInnerTexts(); eq(chips.slice(0, 4), ['4', '1', '3', '0'], 'positions 4 / cohérentes 1 / à réconcilier 3 (m02 sans historique, d03, d04) / acceptées 0');
       const all = (await p.locator('.modal').textContent()).replace(/\s+/g, ' '); ok(/Titre d03/.test(txt) && /Titre d04/.test(txt) && /Titre m02/.test(all) && /Titre c01/.test(all), 'positions présentes dans leurs catégories');
       await p.locator('details.diag-item summary').first().click();
       const det = (await p.locator('details.diag-item[open]').innerText()).replace(/\s+/g, ' ');
@@ -2413,6 +2413,48 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
       }
       eq(p.errors, [], 'aucune erreur JS (' + vp.width + ')');
     }
+  });
+
+  await test('audit des positions (prompt 10) : À réconcilier → assistant (motif obligatoire) → Acceptée ; ouverture manuelle ; filtre « Sans historique » ; Rouvrir ; quantités et PRU jamais modifiés ; mobile sans débordement', async () => {
+    const p = await device({ guest: true, seed: SEED(0), viewport: { width: 1100, height: 1000 } }); await p.open();
+    await p.evaluate(() => {
+      const H = (id, o) => Object.assign({ id, ticker: id.toUpperCase(), displayTicker: id.toUpperCase(), name: 'Titre ' + id, isin: 'FR00000000' + id.slice(-2), type: 'stock', instrumentType: 'EQUITY', currency: 'EUR', costCurrency: 'EUR', account: 'main', logo: null, source: 'degiro', addedAt: '2024-01-01', price: 100, dividend: { none: true } }, o);
+      const T = (id, hid, date, type, qty, price) => ({ id, holdingId: hid, date, type, qty, price, fees: 0, currency: 'EUR', amountAcct: price == null ? null : qty * price, acctCur: 'EUR', source: 'degiro', extId: 'dg:' + id });
+      state.settings.autoRefresh = false; state.settings.relayUrl = '';
+      state.holdings = [H('g01', { quantity: 30, avgCost: 100 }), H('n02', { quantity: 20, avgCost: 50, source: 'manual' }), H('k03', { quantity: 5, avgCost: 10 }), H('m04', { quantity: 3, avgCost: 20, source: 'manual' })];
+      state.transactions = [T('t1', 'g01', '2024-01-10', 'buy', 30, 100), T('t2', 'g01', '2024-02-10', 'buy', 20, null), T('t3', 'k03', '2024-01-10', 'buy', 5, 10)]; saveState();
+    });
+    const qs = () => p.evaluate(() => JSON.stringify(state.holdings.map((h) => [h.id, h.quantity, h.avgCost]))), q0 = await qs();
+    const audit = async () => { await p.evaluate(() => openPositionsAudit()); await p.waitForSelector('.stat-chip'); return p.locator('.stat-chip b').allInnerTexts(); };
+    eq((await audit()).slice(0, 4), ['4', '1', '3', '0'], 'départ : 1 cohérente, 3 à réconcilier');
+    await p.locator('details[data-pos=g01] summary').click(); const dt = (await p.locator('details[data-pos=g01]').innerText()).replace(/\s+/g, ' ');
+    ok(/Ce que vous devez saisir/i.test(dt) && /20 titre/.test(dt) && /sans prix/.test(dt), 'action précise demandée : ' + dt.slice(0, 900));
+    await p.click('[data-rc=g01]'); await p.waitForSelector('#rcKind'); await p.selectOption('#rcKind', 'accept'); await p.click('#rcGo'); await p.waitForTimeout(250);
+    eq((await storeOf(p)).holdings.find((h) => h.id === 'g01').recon, undefined, 'sans motif : rien n\'est enregistré');
+    await p.fill('#rcWhy', 'Le relevé du courtier confirme 30 titres'); await p.click('#rcGo'); await p.waitForTimeout(350);
+    ok(/Acceptée/.test(await p.locator('.modal .sub').innerText()) && /Journal des rectifications/i.test(await p.locator('.modal').innerText()), 'acceptée, journalisée');
+    await p.click('#rcBack'); await p.waitForSelector('.stat-chip'); eq((await p.locator('.stat-chip b').allInnerTexts()).slice(0, 4), ['4', '1', '2', '1'], 'après acceptation : 1 acceptée');
+    // position sans historique : opération d'ouverture saisie à la main
+    await p.locator('details[data-pos=n02] summary').click(); await p.click('[data-rc=n02]'); await p.waitForSelector('#rcKind'); eq(await p.inputValue('#rcKind'), 'opening', 'proposé par défaut : opération d\'ouverture');
+    await p.fill('#rcDate', '2024-01-02'); await p.fill('#rcPrice', '50'); await p.click('#rcGo'); await p.waitForTimeout(350);
+    const op = (await storeOf(p)).transactions.find((t) => t.holdingId === 'n02'); ok(op && op.opening && /saisie manuelle d'ouverture/.test(op.note) && op.qty === 20 && op.amountAcct === 1000, 'ouverture : ' + JSON.stringify(op));
+    // « importée sans historique, PRU déclaré » + filtre dédié du portefeuille
+    await p.click('#rcBack'); await p.waitForSelector('.stat-chip'); await p.locator('details[data-pos=m04] summary').click(); await p.click('[data-rc=m04]'); await p.waitForSelector('#rcKind'); await p.selectOption('#rcKind', 'accept'); eq(await p.inputValue('#rcHow'), 'declared');
+    await p.fill('#rcWhy', 'Importée sans historique, PRU déclaré'); await p.click('#rcGo'); await p.waitForTimeout(350); await p.click('#rcBack'); await p.waitForSelector('.stat-chip');
+    eq((await p.locator('.stat-chip b').allInnerTexts()).slice(0, 4), ['4', '2', '0', '2'], 'aucune position à réconcilier : 2 cohérentes, 2 acceptées');
+    await p.evaluate(() => { closeModal(); go('portfolio'); }); await p.waitForSelector('#pr'); await p.selectOption('#pr', 'declared'); await p.waitForTimeout(300);
+    const tb = (await p.locator('#page .tbl').allInnerTexts()).join(' '); ok(/Titre m04/.test(tb) && !/Titre g01/.test(tb) && !/Titre k03/.test(tb), 'filtre « Sans historique (PRU déclaré) » : seule m04 : ' + tb.replace(/\s+/g, ' ').slice(0, 700));
+    await p.selectOption('#pr', 'all');
+    // Rouvrir
+    await p.evaluate(() => openPositionsAudit()); await p.waitForSelector('.stat-chip'); await p.locator('details', { hasText: 'Acceptées avec motif' }).locator('summary').first().click(); await p.locator('[data-rcopen=m04]').click(); await p.waitForTimeout(300);
+    await p.waitForSelector('.stat-chip'); eq((await p.locator('.stat-chip b').allInnerTexts()).slice(0, 4), ['4', '2', '1', '1'], 'm04 rouverte : à réconcilier');
+    eq(await qs(), q0, 'quantités et PRU stockés jamais modifiés');
+    // mobile : pas de débordement
+    const q = await device({ guest: true, seed: SEED(0), mobile: true, viewport: { width: 390, height: 800 } }); await q.open();
+    await q.evaluate(() => { state.holdings = [{ id: 'g01', ticker: 'G01', displayTicker: 'G01', name: 'Titre g01', isin: 'FR0000000001', type: 'stock', instrumentType: 'EQUITY', currency: 'EUR', costCurrency: 'EUR', account: 'main', quantity: 30, avgCost: 100, price: 100, source: 'degiro', addedAt: '2024-01-01', dividend: { none: true } }];
+      state.transactions = [{ id: 't1', holdingId: 'g01', date: '2024-01-10', type: 'buy', qty: 50, price: 100, fees: 0, currency: 'EUR', amountAcct: 5000, acctCur: 'EUR', source: 'degiro' }]; saveState(); openReconcile('g01'); });
+    await q.waitForSelector('#rcKind'); const ov = await q.evaluate(() => { const m = document.querySelector('.modal'); return [m.scrollWidth - m.clientWidth, document.documentElement.scrollWidth - document.documentElement.clientWidth]; }); ok(ov[0] <= 1 && ov[1] <= 1, 'assistant sans débordement horizontal (mobile) : ' + ov);
+    eq(p.errors, [], 'aucune erreur JS'); eq(q.errors, [], 'aucune erreur JS (mobile)');
   });
 
   await test('liquidités par portefeuille : saisie discrète dans Portefeuille, versement mensuel, case « compter dans la valeur » → valeur de l\'accueil avec ou sans liquidités', async () => {

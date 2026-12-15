@@ -52,7 +52,7 @@ function renderSettings(host) {
     '<div class="field"><label for="sRelay">Adresse du relais (Yahoo Finance)</label><input type="text" id="sRelay" value="' + esc(s.relayUrl) + '" placeholder="https://…workers.dev"><span class="hint">Fournit nom, devise et historique des dividendes (ni date de paiement, ni retenue).</span></div>' +
     '<div class="btn-row"><button class="btn" type="button" id="sTest">Tester le relais</button></div><div class="hint" id="sRelayMsg" style="margin-top:8px">' + esc(marketLine()) + '</div>' +
     chk('sNews', s.news !== false, 'Accueil : actualités de mes actifs (via le relais)') + chk('sNewsFr', s.newsFr !== false, 'Traduire les titres en français (seuls les titres sont envoyés)') +
-    '<div class="adv-h">Outils</div><div class="btn-row"><button class="btn" type="button" id="sAudit">Audit des positions (lecture seule)</button><button class="btn" type="button" id="sCols">Réinitialiser les colonnes des tableaux</button></div>' +
+    '<div class="adv-h">Outils</div><div class="btn-row"><button class="btn" type="button" id="sAudit">Audit et réconciliation des positions</button><button class="btn" type="button" id="sCols">Réinitialiser les colonnes des tableaux</button></div>' +
     line('Menu de navigation (ordinateur et tablette)', '<select id="sNav">' + opt('top', 'En haut', (s.navLayout || 'top') === 'top') + opt('menu', 'Menu à cliquer (☰)', s.navLayout === 'menu') + opt('side', 'Colonne à gauche', s.navLayout === 'side') + '</select>', '', 'sNav') +
     '</div></details>';
   const acctSec = account ? sec('Compte et sécurité', 'Retrouvez vos données sur tous vos appareils.', account + '<div class="set-sep"></div>' + lock) : sec('Compte et sécurité', '', lock);

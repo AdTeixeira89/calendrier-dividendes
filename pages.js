@@ -209,8 +209,15 @@ function portfolioColumns(nextMap, wMap, names) {
     { key: 'updated', label: 'Mise à jour', sort: (h) => (h.dividend || {}).updatedAt || '', html: (h) => (h.dividend || {}).updatedAt ? esc(fmtDate(h.dividend.updatedAt)) : '—' }
   ];
 }
+/* Filtre « état de l'audit » : À réconcilier, Acceptées avec motif, Sans historique (PRU déclaré), PRU estimé. */
+function reconFilterIds() {
+  const f = view.port.rec || 'all'; if (f === 'all') return null;
+  const ids = new Set(); Audit.positions(state, { rate: (c, d) => rateOnDay(c, d) }).holdings.forEach((p) => {
+    if (f === 'reconcile' ? p.status === 'reconcile' : f === 'accepted' ? p.status === 'accepted' : f === 'declared' ? p.status === 'accepted' && p.accepted.how === 'declared' : f === 'estimated' ? p.pruEstimated : false) ids.add(p.id); });
+  return ids;
+}
 function filteredHoldings() {
-  const q = view.port.q.trim().toLowerCase();
+  const q = view.port.q.trim().toLowerCase(), rcMap = reconFilterIds();
   return visibleHoldings().filter((h) => {
     if (q && !((h.name || '') + ' ' + (h.ticker || '') + ' ' + (h.displayTicker || '') + ' ' + (h.isin || '')).toLowerCase().includes(q)) return false;
     if (view.port.type !== 'all' && h.type !== view.port.type) return false;
@@ -221,6 +228,7 @@ function filteredHoldings() {
       if (view.port.div === 'missing' && s !== 'missing') return false;
       if (view.port.div === 'accumulating' && s !== 'accumulating') return false;
     }
+    if (rcMap && !rcMap.has(h.id)) return false;
     return true;
   });
 }
@@ -363,12 +371,14 @@ function renderPortfolio(host) {
     '<div class="toolbar">' + portTabsHtml() + '<input type="search" id="pq" placeholder="Rechercher un actif, un ticker, un ISIN…" value="' + esc(view.port.q) + '">' +
     '<select id="pt" aria-label="Type"><option value="all">Tous les types</option>' + Object.keys(Engine.TYPES).map((k) => '<option value="' + k + '" ' + (view.port.type === k ? 'selected' : '') + '>' + Engine.TYPES[k] + '</option>').join('') + '</select>' +
     '<select id="pd" aria-label="Dividendes"><option value="all">Tous les actifs</option><option value="payer">Versent un dividende</option><option value="none">Sans dividende / capitalisants</option><option value="missing">Données manquantes</option></select>' +
+    '<select id="pr" aria-label="État de l\'audit"><option value="all">Tous les états</option><option value="reconcile">À réconcilier</option><option value="accepted">Acceptées avec motif</option><option value="declared">Sans historique (PRU déclaré)</option><option value="estimated">PRU estimé</option></select>' +
     '<span class="grow"></span>' + Tbl.menuHtml(cfgs[cfgs.length - 1].cfg) + '</div><div id="selPerf"></div>' + cfgs.map(secH).join('') + scanBandHtml() + cashPlanHtml();
-  $('#pd', host).value = view.port.div;
+  $('#pd', host).value = view.port.div; $('#pr', host).value = view.port.rec || 'all';
   const draw = () => { const a2 = filteredHoldings(); cfgs.forEach((x) => { x.cfg.rows = a2.filter((h) => Engine.category(h) === x.key); Tbl.render($('#tblHost-' + x.key), x.cfg); }); Tbl.inst['portfolio'] = Tbl.inst[cfgs[cfgs.length - 1].cfg.id]; };
   let t; $('#pq', host).oninput = (e) => { view.port.q = e.target.value; clearTimeout(t); t = setTimeout(draw, 160); };
   $('#pt', host).onchange = (e) => { view.port.type = e.target.value; draw(); };
   $('#pd', host).onchange = (e) => { view.port.div = e.target.value; draw(); };
+  $('#pr', host).onchange = (e) => { view.port.rec = e.target.value; draw(); };
   wirePortTabs(host); draw(); wireDo(host); drawSelPerf(host); wireScanSummary(host); wireCashPlan(host);
   // catégorie choisie à la main : enregistrée (typeLocked) et protégée des imports et des actualisations
   host.onchange = (e) => {
