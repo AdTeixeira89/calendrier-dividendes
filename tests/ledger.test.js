@@ -685,4 +685,47 @@ t('P5. Achat sans prix, vente totale, nouvel achat avec prix connu : le PRU inco
   const sell = L.run([B('2025-01-10', 10, null), S('2025-06-10', 10, 150), B('2025-09-01', 5, 100), S('2025-10-01', 5, 130)]); assert.strictEqual(sell.realized, 30, 'résultat du 2e cycle connu : 130 − 100'); assert.strictEqual(sell.realizedKnown, false, 'mais le résultat global reste « incomplet » (1re vente sans PRU)');
 });
 
+/* ---------- PROMPT 6 : import Trade Republic — signes, devise d'origine, types non reconnus ---------- */
+(function () {
+  const HEAD = ['datetime', 'date', 'account_type', 'category', 'type', 'asset_class', 'name', 'symbol', 'shares', 'price', 'amount', 'fee', 'tax', 'currency', 'original_amount', 'original_currency', 'fx_rate', 'description', 'transaction_id'];
+  const cols = {}; ['date', 'acct', 'cat', 'type', 'name', 'sym', 'shares', 'price', 'amount', 'fee', 'tax', 'cur', 'orig', 'ocur', 'fx', 'desc', 'id'].forEach((k) => { cols[k] = HEAD.indexOf({ acct: 'account_type', cat: 'category', sym: 'symbol', cur: 'currency', orig: 'original_amount', ocur: 'original_currency', fx: 'fx_rate', desc: 'description', id: 'transaction_id' }[k] || k); });
+  const row = (o) => HEAD.map((k) => (o[k] === undefined ? '' : String(o[k])));
+  const parse = (list, opts) => L.txFromRows([HEAD].concat(list.map(row)), 0, cols, Object.assign({ divMode: 'gross', isTR: true }, opts || {}));
+  const base = { date: '2026-03-10', account_type: 'DEFAULT', asset_class: 'STOCK', name: 'IonQ', symbol: 'US46222L1089', currency: 'USD' };
+  const R = (o) => Object.assign({}, base, o);
+  t('P6. Vente à produit NÉGATIF (0,77 $ − frais 2 $ : total −1,28 $) : le signe est conservé ; le résultat réalisé n\'est plus surestimé de 2,56 $', () => {
+    const o = parse([R({ category: 'TRADING', type: 'SELL', shares: -1, price: '', amount: -1.28, fee: -2, transaction_id: 's1' })]);
+    assert.strictEqual(o.sells.length, 1); const s = o.sells[0]; assert.deepStrictEqual([s.qty, s.fees, s.netAmount], [1, 2, -1.28], 'produit net signé');
+    const entries = [{ date: '2026-01-05', time: '', type: 'buy', qty: 1, amt: 10 }, { date: '2026-03-10', time: '', type: 'sell', qty: 1, amt: s.netAmount }];
+    assert.strictEqual(L.run(entries).realized, -11.28, 'réalisé = −1,28 − 10 (avant : +1,28 − 10 = −8,72, soit 2,56 de trop)');
+    const plain = parse([R({ category: 'TRADING', type: 'SELL', shares: -1, price: 20, amount: 20, fee: -1, transaction_id: 's2' })]).sells[0]; assert.deepStrictEqual([plain.price, plain.netAmount], [20, null], 'vente ordinaire : calcul inchangé (prix × quantité − frais)');
+  });
+  t('P6. Annulation de dividende (montant négatif) : jamais lue comme un dividende positif ; signalée', () => {
+    const o = parse([R({ category: 'CASH', type: 'DIVIDEND', shares: 10, amount: -5, transaction_id: 'd-1' })]); assert.strictEqual(o.dividends.length, 0);
+    assert.deepStrictEqual(o.flagged.map((f) => [f.kind, f.type, f.amount]), [['dividend_cancel', 'DIVIDEND', -5]]);
+  });
+  t('P6. Remboursement de retenue : jamais lu comme une retenue positive ; signalé', () => {
+    const a = parse([R({ category: 'CASH', type: 'TAX_REFUND', amount: 3, transaction_id: 't1' })]); assert.deepStrictEqual([a.dividends.length, a.flagged.map((f) => f.kind)], [0, ['tax_refund']]);
+    const b = parse([R({ category: 'CASH', type: 'DIVIDEND', shares: 10, amount: 20, tax: 3, transaction_id: 'd2' })]); assert.deepStrictEqual([b.dividends[0].tax, b.flagged.map((f) => f.kind)], [null, ['tax_refund']], 'retenue positive = remboursement : pas de retenue inventée');
+    const c = parse([R({ category: 'CASH', type: 'DIVIDEND', shares: 10, amount: 20, tax: -3, transaction_id: 'd3' })]); assert.deepStrictEqual([c.dividends[0].tax, c.dividends[0].gross, c.flagged.length], [3, 20, 0], 'retenue négative = prélevée');
+  });
+  t('P6. Réinvestissement de dividende : un ACHAT, pas un dividende', () => {
+    const o = parse([R({ category: 'TRADING', type: 'DIVIDEND_REINVESTMENT', shares: 2, price: 10, amount: -20, transaction_id: 'r1' }), R({ category: 'TRADING', type: 'BUY', description: 'Dividend reinvestment', shares: 1, price: 10, amount: -10, transaction_id: 'r2' })]);
+    assert.deepStrictEqual([o.buys.length, o.dividends.length], [2, 0]);
+  });
+  t('P6. Types non reconnus (split, actions gratuites, fusion) : signalés un par un, jamais ignorés en silence ; opérations de trésorerie simplement comptées', () => {
+    const o = parse([R({ category: 'CORPORATE_ACTION', type: 'STOCK_SPLIT', shares: 10, transaction_id: 'x1' }), R({ category: 'CORPORATE_ACTION', type: 'FREE_SHARES', shares: 2, transaction_id: 'x2' }), R({ category: 'CORPORATE_ACTION', type: 'MERGER', shares: 5, transaction_id: 'x3' }),
+      R({ category: 'CASH', type: 'CUSTOMER_INBOUND', name: '', symbol: '', amount: 500, transaction_id: 'x4' }), R({ category: 'CASH', type: 'INTEREST_PAYMENT', name: '', symbol: '', amount: 1.2, transaction_id: 'x5' })]);
+    assert.deepStrictEqual(o.flagged.map((f) => [f.kind, f.type, f.impactsPosition]), [['unrecognized', 'STOCK_SPLIT', true], ['unrecognized', 'FREE_SHARES', true], ['unrecognized', 'MERGER', true]]);
+    assert.strictEqual(o.skipped, 2, 'dépôt et intérêts : trésorerie seule, comptée');
+  });
+  t('P6. Montant, devise d\'origine et taux de change conservés (jamais perdus)', () => {
+    const o = parse([R({ category: 'TRADING', type: 'BUY', shares: 2, price: 50, amount: -100, fee: -1, original_amount: -108, original_currency: 'USD', fx_rate: 1.08, currency: 'EUR', transaction_id: 'b1' })]);
+    assert.deepStrictEqual(o.buys[0].orig, { amount: -108, currency: 'USD', fx: 1.08 });
+  });
+  t('P6. Fichier non Trade Republic (générique) : lecture inchangée (montants en valeur absolue)', () => {
+    const o = parse([R({ category: 'TRADING', type: 'SELL', shares: 1, price: '', amount: 5, fee: 1, transaction_id: 'g1' })], { isTR: false }); assert.deepStrictEqual([o.sells[0].price, o.sells[0].netAmount], [5, null]);
+  });
+})();
+
 console.log('\n' + n + ' tests réussis');

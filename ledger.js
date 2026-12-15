@@ -1235,7 +1235,61 @@
     return { ok: true, merged, enriched };
   }
 
-  root.Ledger = { reappeared, closeReappeared, norm, isISIN, inferDecimal, parseNumber, parseDate, parseTime, inferDateOrder, roleOf, detect, parseOps, assignIds, fingerprint, run, splitFactor, plan, apply, orderKey, otherKind, qtyEq,
+  /* ---------- Import de transactions par colonnes (Trade Republic, générique) : lecture PURE ----------
+     Les signes sont conservés (Trade Republic : achat négatif, vente et dividende positifs, retenue négative = prélevée, positive = remboursée) ; la devise d'origine et le taux sont gardés ;
+     tout type non reconnu est SIGNALÉ (jamais ignoré en silence) ; annulation de dividende et remboursement de retenue ne deviennent jamais un dividende / une retenue positifs.
+     deps (facultatif) : { parseNum, parseDate, norm }. opts : { divMode: 'gross'|'net', isTR }. cols : indices de colonnes (date, type, cat, sym, name, shares, price, amount, fee, tax, cur, id, acct, orig, ocur, fx, desc). */
+  const CASH_ONLY = /\b(deposit|depot|withdraw|retrait|interest|interet|card|carte|transfer|virement|inbound|outbound|cashback|referral|parrainage|payin|payout|top up|topup|fee only|tax payment)\b/;
+  const POSITION_IMPACT = /split|merger|fusion|spin|gratuit|free|bonus|stock dividend|exchange|echange|conversion|reverse|transfer in|transfer out|delivery|livraison|subscription|souscription|rights|droits/;
+  function classifyRow(typeStr, catStr, descStr, nrm) {
+    nrm = nrm || norm; const ty = nrm(typeStr), t = ty + ' ' + nrm(catStr), d = nrm(descStr);
+    if (/tax refund|remboursement.*(impot|retenue|taxe)|refund.*tax|withholding.*refund|steuererstattung/.test(t + ' ' + d)) return 'tax_refund';
+    if (/reinvest|drip|wiederanlage/.test(t + ' ' + d)) return 'buy';                      // dividende réinvesti = achat de titres, pas un dividende
+    if (/dividend|dividende|coupon|distribution|ausschuttung/.test(t)) return 'dividend';
+    if (/\b(sell|vente|verkauf|cession)\b/.test(t)) return 'sell';
+    if (/\b(buy|achat|kauf|purchase|acquisition|saveback|savings plan|plan d epargne|sparplan|round up|stock perk)\b/.test(t)) return 'buy';
+    if (POSITION_IMPACT.test(t)) return 'unrecognized';
+    if (CASH_ONLY.test(t)) return 'cash';
+    return 'unrecognized';
+  }
+  function txFromRows(rows, hIdx, cols, opts, deps) {
+    opts = opts || {}; deps = deps || {}; const nrm = deps.norm || norm, pn = deps.parseNum || ((v) => parseNumber(v, '.')), pd = deps.parseDate || ((v) => { const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[0] : null; });
+    const out = { buys: [], sells: [], dividends: [], flagged: [], skipped: 0, bad: 0 }, g = (r, k) => (cols[k] >= 0 && cols[k] != null ? r[cols[k]] : ''), TR = !!opts.isTR;
+    rows.slice(hIdx + 1).forEach((r, ri) => {
+      const typeRaw = String(g(r, 'type') || '').trim(), kind = classifyRow(typeRaw, g(r, 'cat'), g(r, 'desc'), nrm), line = hIdx + ri + 2;
+      const date = pd(g(r, 'date')), sym = String(g(r, 'sym') || '').trim(), name = String(g(r, 'name') || '').trim(), cur = String(g(r, 'cur') || '').trim().toUpperCase();
+      const amountRaw = pn(g(r, 'amount')), amount = Math.abs(amountRaw), shares = Math.abs(pn(g(r, 'shares'))), price = Math.abs(pn(g(r, 'price')));
+      const fee = Math.abs(pn(g(r, 'fee'))) || 0, taxRaw = cols.tax >= 0 && String(g(r, 'tax')).trim() !== '' ? pn(g(r, 'tax')) : null;
+      const ext = String(g(r, 'id') || '').trim();
+      const flag = (k, extra) => out.flagged.push(Object.assign({ kind: k, type: typeRaw, name: name || sym, date, line, amount: isNaN(amountRaw) ? null : amountRaw, id: ext || null }, extra || {}));
+      if (kind === 'cash') { out.skipped++; return; }
+      if (kind === 'unrecognized') { flag('unrecognized', { impactsPosition: POSITION_IMPACT.test(nrm(typeRaw) + ' ' + nrm(g(r, 'cat'))) }); return; }
+      if (kind === 'tax_refund') { flag('tax_refund'); return; }
+      if (!date || (!sym && !name)) { out.bad++; return; }
+      const orig = cols.orig >= 0 && (String(g(r, 'orig')).trim() !== '' || String(g(r, 'ocur')).trim() !== '' || String(g(r, 'fx')).trim() !== '') ? { amount: isNaN(pn(g(r, 'orig'))) ? null : pn(g(r, 'orig')), currency: String(g(r, 'ocur') || '').trim().toUpperCase() || null, fx: isNaN(pn(g(r, 'fx'))) ? null : pn(g(r, 'fx')) } : null;
+      const base = { date, sym, name, currency: /^[A-Z]{3}$/.test(cur) ? cur : null, ext, line, acct: String(g(r, 'acct') || '').trim().toUpperCase(), orig, type: typeRaw };
+      if (kind === 'dividend') {
+        if (isNaN(amountRaw) || !amountRaw) { out.bad++; return; }
+        if (TR && amountRaw < 0) { flag('dividend_cancel'); return; }              // annulation d'un dividende : jamais un dividende positif
+        let gross, net, taxv = taxRaw !== null && !isNaN(taxRaw) ? (TR ? (taxRaw < 0 ? -taxRaw : null) : Math.abs(taxRaw)) : null;
+        if (TR && taxRaw !== null && taxRaw > 0) flag('tax_refund', { taxAmount: taxRaw });  // retenue positive = remboursement : pas une retenue
+        if (taxv === 0) taxv = null;
+        if (opts.divMode === 'gross') { gross = amount; net = taxv !== null ? Math.round((gross - taxv) * 100) / 100 : null; }
+        else { net = amount; gross = Math.round((net + (taxv || 0)) * 100) / 100; }
+        out.dividends.push(Object.assign(base, { gross, net, tax: taxv, shares: isNaN(shares) ? null : shares, basis: opts.divMode === 'gross' ? 'gross' : 'net' }));
+      } else {
+        let qty = isNaN(shares) ? NaN : shares, pr = isNaN(price) ? NaN : price, netAmount = null;
+        if (TR && kind === 'sell' && !isNaN(amountRaw) && amountRaw < 0 && (isNaN(pr) || !pr) && qty) { netAmount = amountRaw; pr = (amountRaw + fee) / qty; if (!(pr > 0)) pr = Math.abs(pr); }      // produit net NÉGATIF (frais > produit) : signe conservé
+        if ((isNaN(qty) || !qty) && !isNaN(amount) && pr) qty = amount / pr;
+        if ((isNaN(pr) || !pr) && qty && !isNaN(amount)) pr = amount / qty;
+        if (!qty || isNaN(qty) || isNaN(pr)) { out.bad++; return; }
+        (kind === 'buy' ? out.buys : out.sells).push(Object.assign(base, { qty, price: pr, fees: fee, netAmount }));
+      }
+    });
+    return out;
+  }
+
+  root.Ledger = { txFromRows, classifyRow, reappeared, closeReappeared, norm, isISIN, inferDecimal, parseNumber, parseDate, parseTime, inferDateOrder, roleOf, detect, parseOps, assignIds, fingerprint, run, splitFactor, plan, apply, orderKey, otherKind, qtyEq,
     purchaseSummary, addPurchase, recordBuy, recordFreeShares, alignToLedger, removePurchase, txAmount, recordSale, groupDividends, statementDividends, legacyStatementId, auditPayments, applyAudit, holdingIsin, canon, entriesFor, corpEntries, referenceOf, verdict, reevaluate, addCorp, mergeInstruments, demote, archiveKept, liquidateArchived, promote, parsePositions, diagnose, previewMove, moveTransactions, findDuplicateTx, removeDuplicateTx, qtyNear, pruNear, marginOf, findSplitPairs, applySplitPair, findDuplicatePayments, mergeDuplicatePayments };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Ledger;
 })(typeof self !== 'undefined' ? self : this);
