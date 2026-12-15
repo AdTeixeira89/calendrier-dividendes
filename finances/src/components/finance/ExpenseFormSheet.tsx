@@ -13,7 +13,7 @@ import { COMMON_SPACE, expenseSpace, spaceFields, type Space } from '@/utils/spa
 import { CategoryPicker } from './CategoryPicker'
 import { AmountField } from './AmountField'
 import { NewCategoryInline } from './NewCategoryInline'
-import { SpaceFields, type Privacy } from './SpaceFields'
+import { SpaceFields } from './SpaceFields'
 
 /** Pré-remplissage initial (ex. issu du scanner de tickets), ignoré si `expense` est fourni. */
 export interface ExpenseFormInitial {
@@ -48,21 +48,19 @@ export function ExpenseFormSheet({ open, onClose, categories, expense, defaultDa
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(expense?.paymentMethod ?? 'card')
   const [space, setSpace] = useState<Space>(expense ? expenseSpace(expense) : (defaultSpace ?? COMMON_SPACE))
   const [business, setBusiness] = useState<BusinessKind | ''>(expense?.business ?? '')
-  const [privacy, setPrivacy] = useState<Privacy>(expense?.private ? 'private' : 'visible')
   const [kind, setKind] = useState<ExpenseKind>(expense?.kind ?? 'one_off')
   const [note, setNote] = useState(expense?.note ?? '')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const receiptPath = expense?.receiptPath ?? initial?.receiptPath ?? null
-  const privateNow = space === user.uid && privacy === 'private'
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
     if (amountCents === null || amountCents <= 0 || !categoryId) return setError('Renseignez un montant et une catégorie.')
     setError(null)
     setLoading(true)
-    // Privée seulement dans son propre espace personnel ; ailleurs, toujours visible.
-    const isPrivate = privateNow
+    // Dans son espace personnel, une dépense est privée : elle vit dans l'espace de son propriétaire.
+    const isPrivate = space !== COMMON_SPACE
     const { scope, memberId } = spaceFields(space, expense?.memberId ?? user.uid)
     const data = {
       amountCents,
@@ -132,7 +130,7 @@ export function ExpenseFormSheet({ open, onClose, categories, expense, defaultDa
           value={merchant}
           onChange={(e) => setMerchant(e.target.value)}
         />
-        <SpaceFields space={space} onSpace={setSpace} privacy={privacy} onPrivacy={setPrivacy} />
+        <SpaceFields space={space} onSpace={setSpace} />
         {space !== COMMON_SPACE && (
           <Select label="Frais d'entreprise" value={business} onChange={(e) => setBusiness(e.target.value as BusinessKind | '')}>
             <option value="">Non : dépense personnelle</option>

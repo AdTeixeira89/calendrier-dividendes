@@ -13,6 +13,8 @@ export interface AppDocument extends BaseEntity {
   storagePath: string
   mimeType: string
   sizeBytes: number
+  /** Renseigné côté appareil seulement (jamais écrit) : document privé, stocké dans l'espace privé de son propriétaire. */
+  private?: boolean
 }
 
 export const DOCUMENT_KIND_LABELS: Record<DocumentKind, string> = {

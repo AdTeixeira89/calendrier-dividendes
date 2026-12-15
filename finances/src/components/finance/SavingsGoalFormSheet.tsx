@@ -1,6 +1,6 @@
 import { createElement, useState, type FormEvent } from 'react'
 import { Trash2 } from 'lucide-react'
-import { Button, ConfirmButton, Notice, Select, Sheet, TextField } from '@/components/ui'
+import { Button, ConfirmButton, Notice, Sheet, TextField } from '@/components/ui'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { toneSolid, type Tone } from '@/components/ui/tone'
 import { useCurrentUser } from '@/hooks/useAuth'
@@ -21,7 +21,7 @@ interface SavingsGoalFormSheetProps {
 
 export function SavingsGoalFormSheet({ open, onClose, goal }: SavingsGoalFormSheetProps) {
   const user = useCurrentUser()
-  const { household, members } = useHousehold()
+  const { household } = useHousehold()
   const [name, setName] = useState(goal?.name ?? '')
   const [icon, setIcon] = useState(goal?.icon ?? 'piggy-bank')
   const [color, setColor] = useState<Tone>((goal?.color as Tone) ?? 'saving')
@@ -29,8 +29,7 @@ export function SavingsGoalFormSheet({ open, onClose, goal }: SavingsGoalFormShe
   const [current, setCurrent] = useState(goal ? String(goal.currentCents / 100) : '0')
   const [monthly, setMonthly] = useState(goal ? String(goal.plannedMonthlyCents / 100) : '')
   const [targetDate, setTargetDate] = useState(goal?.targetDate ? fromTimestamp(goal.targetDate) : '')
-  const [scope, setScope] = useState<Scope>(goal?.scope ?? 'shared')
-  const [memberId, setMemberId] = useState(goal?.memberId ?? user.uid)
+  const [scope, setScope] = useState<Scope>(goal ? (goal.private ? 'personal' : 'shared') : 'shared')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -51,11 +50,12 @@ export function SavingsGoalFormSheet({ open, onClose, goal }: SavingsGoalFormShe
       targetDate: targetCents > 0 && targetDate ? toTimestamp(targetDate) : null,
       archived: false,
       scope,
-      memberId: scope === 'personal' ? memberId : null,
+      memberId: scope === 'personal' ? user.uid : null,
     }
     try {
-      if (goal) await updateSavingsGoal(household.id, goal.id, data, user)
-      else await createSavingsGoal(household.id, data, user)
+      const isPrivate = scope === 'personal'
+      if (goal) await updateSavingsGoal(household.id, goal, data, user, isPrivate)
+      else await createSavingsGoal(household.id, data, user, isPrivate)
       onClose()
     } catch (err) {
       setError(toUserMessage(err))
@@ -68,7 +68,7 @@ export function SavingsGoalFormSheet({ open, onClose, goal }: SavingsGoalFormShe
     if (!goal) return
     setLoading(true)
     try {
-      await deleteSavingsGoal(household.id, goal.id, user)
+      await deleteSavingsGoal(household.id, goal, user)
       onClose()
     } catch (err) {
       setError(toUserMessage(err))
@@ -86,18 +86,14 @@ export function SavingsGoalFormSheet({ open, onClose, goal }: SavingsGoalFormShe
           value={scope}
           onChange={setScope}
           options={[
-            { value: 'personal', label: 'Solo' },
+            { value: 'personal', label: 'Privée (vous seul)' },
             { value: 'shared', label: 'En couple' },
           ]}
         />
         {scope === 'personal' && (
-          <Select label="De qui ?" value={memberId} onChange={(e) => setMemberId(e.target.value)}>
-            {members.map((m) => (
-              <option key={m.uid} value={m.uid}>
-                {m.displayName}
-              </option>
-            ))}
-          </Select>
+          <p className="subtle" style={{ fontSize: 'var(--text-sm)' }}>
+            Cette épargne reste privée : seul vous la voyez.
+          </p>
         )}
         <div className="row" style={{ alignItems: 'flex-start' }}>
           <TextField

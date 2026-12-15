@@ -12,7 +12,7 @@ Principe UX absolu : **comprendre sa situation financière en moins de 30 second
 │  pages/        écrans (routes)                                             │
 │  components/   design system (ui/) + navigation (layout/) + charts/        │
 │  hooks/        accès aux contextes (auth, foyer, thème, réseau)            │
-│  services/     SEULE couche qui parle à Firebase (+ journal d'audit)       │
+│  services/     SEULE couche qui parle à Firebase                           │
 │  domain calc   utils/ : calculs purs et testés (montants, %, projections)  │
 │  ai/  ocr/     adaptateurs interchangeables (phases 4-5)                   │
 └──────────────┬─────────────────────────────────────────────┬───────────────┘
@@ -31,7 +31,7 @@ Règles de conception :
 - **Tous les montants sont des entiers en centimes** (`amountCents`) : aucune erreur d'arrondi.
 - **Les calculs financiers sont des fonctions pures** (`utils/`) testées unitairement ; l'IA les réutilise
   au lieu de calculer elle-même.
-- **Toute écriture financière est journalisée** dans le même batch atomique (`auditLog`).
+- **Les écritures du foyer sont journalisées côté serveur** (`auditLog`, Cloud Function `auditHousehold`) : aucun client ne peut y écrire. Le personnel n'y figure pas.
 - **Hors-ligne** : cache Firestore persistant (IndexedDB, multi-onglets) + service worker (coquille de l'app).
 
 ## 2. Stack technique
@@ -133,7 +133,7 @@ USER ──(memberIds / roles)──▶ HOUSEHOLD ──▶ DONNÉES FINANCIÈRE
 | `households/{hid}` | membres | membre : nom/devise ; owner : membres et rôles ; adhésion uniquement via invitation valide ; départ volontaire |
 | `members/{uid}` | membres | création contrôlée (fondateur ou invitation), nom modifiable par soi |
 | données financières | membres | `owner`/`member` ; métadonnées (`createdBy`, dates serveur, `householdId`) vérifiées et immuables ; montants entiers |
-| `auditLog` | membres | ajout seul, jamais modifié ni supprimé |
+| `auditLog` | membres (lecture) | écrit par le serveur seul ; aucune écriture client |
 | Storage | membres | images/PDF < 15 Mo dans `receipts/` ou `documents/` |
 
 Ces règles sont couvertes par 26 tests exécutés contre les émulateurs (`npm run test:rules`).
@@ -200,7 +200,7 @@ fichier ─▶ decodeStatement (UTF-8, sinon Windows-1252) ─▶ parseBankCsv (
 - Catégorie suggérée : d'abord l'historique du foyer (commerçant → catégorie la plus fréquente sur 12 mois), puis des règles de commerçants courants ; sinon « À vérifier » (jamais inventée, « Autres » par défaut).
 - Décochés d'office : virements entre ses comptes, opérations déjà importées, doublons probables d'une saisie manuelle (même montant, ±1 jour).
 - Idempotent : l'identifiant d'une opération (`imp_` + empreinte de date, montant, libellé, rang) est déduit de son contenu ; réimporter un relevé, ou un relevé qui en chevauche un autre, ne crée rien en double.
-- Écriture par lots de 100 (`createItemsOnce`), avec journal d'audit comme toute écriture financière.
+- Écriture par lots de 400 (`createItemsOnce` / `createPrivateItemsOnce`) ; le journal est tenu par le serveur.
 
 ## 7. Architecture OCR (phase 4)
 
@@ -285,7 +285,7 @@ finances/
 ## 6 quinquies. Espaces de dépenses, confidentialité et reprise mensuelle
 
 - **Trois espaces** : « Communes » (`scope: shared`) et un espace par membre (`scope: personal`, `memberId`). Les totaux, alertes, graphiques de l'accueil, rapports et contexte IA ne comptent que les dépenses communes (`utils/spaces.ts`, filtres équivalents dans `functions/`).
-- **Dépenses privées** : stockées dans `households/{hid}/members/{uid}/privateExpenses/{id}`, lisibles et modifiables par leur seul propriétaire (règles testées). Elles ne passent ni par le journal d'audit ni par les fonctions serveur. `watchExpensesRange` fusionne la collection partagée et l'espace privé de l'utilisateur ; passer une dépense de partagée à privée la déplace avec le même identifiant (`moveExpense`).
+- **Dépenses privées** : voir « 6 septdecies » (elles sont désormais l'espace personnel de chacun).
 - **Reprise mensuelle** (`hooks/useMonthlyCopies.ts`, `utils/recurringCopies.ts`) : les dépenses de type « Récurrente » du mois précédent sont recopiées (id `{origine}_{AAAA-MM}`, idempotent entre appareils), à partir de leur jour ; une reprise supprimée à la main est mémorisée (`settings/recurringCopies`) et ne revient pas. Les règles issues d'un abonnement gardent leur propre mécanisme.
 
 ## 6 sexies. Budget global des dépenses communes
@@ -348,3 +348,26 @@ Le suivi se fait par import mensuel de relevé : le menu « Dépenses récurrent
 ## 6 sexdecies. Filtre par catégorie (Dépenses)
 
 - Dans la carte « Transactions », un sélecteur « Filtrer par catégorie » (état local, non mémorisé) : une catégorie parent inclut ses sous-catégories. Le sous-titre indique alors le nombre de dépenses et leur total pour la catégorie. Il se combine avec le mois, l'espace et la vue « doublons ».
+
+## 6 septdecies. Confidentialité réelle du personnel
+
+**Principe : ce qui est personnel est privé.** Les collections du foyer (`expenses`, `incomes`, `savingsGoals`, `documents`) ne contiennent que ce qui est explicitement partagé (`scope: 'shared'`). Le personnel vit sous `households/{hid}/members/{uid}/` :
+
+| Espace privé | Contenu | Jumelle partagée |
+| --- | --- | --- |
+| `privateExpenses` | dépenses de l'espace personnel, y compris importées, frais d'entreprise | `expenses` |
+| `privateIncomes` | revenus personnels (salaire…) | `incomes` |
+| `privateSavingsGoals` | épargne personnelle | `savingsGoals` |
+| `privateDocuments` | documents (privés par défaut) | `documents` |
+| `privateSettings/categoryRules` | mémoire de classement des imports (commerçants, catégories, frais pro, versements) | — |
+| `privacyReports/latest`, `privateArchive` | rapport de migration, anciens abonnements / revenus fixes personnels (écrits par le serveur) | — |
+
+- **Règles Firestore** (`firestore.rules`) : seul le propriétaire lit, écrit, supprime (lecteur inclus : aucun accès aux espaces des autres). Les collections du foyer **refusent** toute donnée `scope: 'personal'`. Schéma strict par collection : champs autorisés (`keys().hasOnly`), champs obligatoires, types, bornes (montants entiers 1 → 1 Md€, textes bornés, énumérations), propriétaire (`memberId`), fichiers cités limités au dossier du bon foyer. Réglages du foyer : identifiants connus seulement ; préférences d'affichage lisibles par leur titulaire seul.
+- **Storage** : `households/{hid}/private/{uid}/{receipts|documents}/` lisible, déposable, supprimable par `{uid}` seul ; `households/{hid}/{receipts|documents}/` pour le partagé. Un ticket scanné est d'abord privé ; joint à une dépense commune, il est déplacé chez le foyer par le serveur (et inversement à la privatisation).
+- **Journal d'audit** : `allow write: if false` côté client. La Cloud Function `auditHousehold` (déclencheur Firestore avec identité de l'auteur, `functions/src/audit.ts`) écrit les entrées des collections partagées. Une donnée **privatisée** (supprimée du partagé, présente chez un membre) n'y laisse que `action: 'privatize'` — sans montant, libellé, note ni ticket. Les écritures du serveur (migration, déplacement de fichier) ne sont pas journalisées.
+- **Libellés bancaires** : `cleanBankLabel` (`functions/src/shared/cleanLabel.ts`, partagé app / serveur) retire numéros de carte, IBAN, références, mandats, identifiants créancier, e-mails, téléphones, dates et codes avant stockage (`note` d'un import). Le libellé brut ne sert qu'à l'aperçu et à la reconnaissance, jamais stocké.
+- **Lecture** : `services/privateSpace.ts` fusionne le partagé et l'espace privé de l'utilisateur (indicateur d'appareil `private: true`, jamais écrit). Un changement d'espace (Communes ⇄ privé) déplace la donnée avec son identifiant (`moveItem`).
+- **Import de relevé** : dépenses dans Communes (partagées) ou dans son espace privé ; revenus personnels privés, versements au budget commun partagés. On ne peut plus importer dans l'espace d'un autre membre.
+- **Migration** (`migratePrivacy`, `functions/src/privacyMigration.ts`) : appelée par l'app au premier lancement après la mise à jour (`usePrivacyMigration`), idempotente, avec verrou. Déplace le personnel chez son propriétaire sans perte (même identifiant, mêmes champs, fichiers déplacés), remet les données au schéma strict, nettoie les libellés, reprend la mémoire d'import dans chaque espace privé, efface du journal le détail des données devenues privées. Chaque membre reçoit un rapport (`privacyReports/latest`) affiché dans Réglages → Confidentialité. Documents existants : devenus privés pour leur auteur (à partager à nouveau si besoin).
+- **Fonctions serveur** : lisent uniquement les collections partagées (alertes, bilan, IA) : le personnel n'entre jamais dans un calcul servi au foyer.
+- **Reste partagé par conception** : budget global, plans de répartition de chacun (`settings/budgetSplit`, dont les montants d'épargne et d'investissement prévus), catégories, prêts, patrimoine.

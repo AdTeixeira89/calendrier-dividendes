@@ -16,6 +16,8 @@ export interface Income extends BaseEntity {
   note: string | null
   /** Revenu fixe qui a généré cette ligne automatiquement. */
   recurrenceId?: string | null
+  /** Renseigné côté appareil seulement (jamais écrit) : revenu personnel, stocké dans l'espace privé de son propriétaire. */
+  private?: boolean
 }
 
 export const INCOME_TYPE_LABELS: Record<IncomeType, string> = {

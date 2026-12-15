@@ -18,7 +18,7 @@ export function DocumentRow({ document, onClick }: { document: AppDocument; onCl
       <span className={styles.info}>
         <strong>{document.name}</strong>
         <span className="subtle">
-          {DOCUMENT_KIND_LABELS[document.kind]} · {document.createdAt ? formatDate(document.createdAt.toDate()) : '…'} · {formatSize(document.sizeBytes)}
+          {DOCUMENT_KIND_LABELS[document.kind]} · {document.createdAt ? formatDate(document.createdAt.toDate()) : '…'} · {formatSize(document.sizeBytes)} · {document.private ? 'Privé' : 'Partagé'}
         </span>
       </span>
     </button>

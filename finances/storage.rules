@@ -1,8 +1,9 @@
 rules_version = '2';
 
 // =============================================================================
-// Règles Firebase Storage — tickets et documents du foyer
-// Chemin : households/{householdId}/{receipts|documents}/{fichier}
+// Règles Firebase Storage — tickets et documents
+// Partagé : households/{householdId}/{receipts|documents}/{fichier}
+// Privé   : households/{householdId}/private/{uid}/{receipts|documents}/{fichier} (propriétaire seul)
 // L'appartenance au foyer est vérifiée dans Firestore (households/{hid}.memberIds).
 // =============================================================================
 service firebase.storage {
@@ -26,11 +27,21 @@ service firebase.storage {
             || request.resource.contentType == 'application/pdf');
     }
 
+    // Fichiers partagés du foyer : visibles de tous les membres (ticket d'une dépense commune, document partagé).
     match /households/{hid}/{folder}/{fileName} {
       allow read: if folder in ['receipts', 'documents'] && isMember(hid);
       allow create: if folder in ['receipts', 'documents'] && canWrite(hid) && isAllowedFile();
       allow update: if false;
       allow delete: if folder in ['receipts', 'documents'] && canWrite(hid);
+    }
+
+    // Fichiers personnels : tickets des dépenses personnelles et documents privés. Leur propriétaire seul les lit,
+    // les dépose et les supprime (un autre membre, lecteur compris, n'y a aucun accès).
+    match /households/{hid}/private/{owner}/{folder}/{fileName} {
+      allow read: if folder in ['receipts', 'documents'] && request.auth != null && request.auth.uid == owner && isMember(hid);
+      allow create: if folder in ['receipts', 'documents'] && request.auth != null && request.auth.uid == owner && canWrite(hid) && isAllowedFile();
+      allow update: if false;
+      allow delete: if folder in ['receipts', 'documents'] && request.auth != null && request.auth.uid == owner && canWrite(hid);
     }
 
     // Tout le reste est interdit.

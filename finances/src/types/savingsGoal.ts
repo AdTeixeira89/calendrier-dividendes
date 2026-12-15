@@ -16,4 +16,6 @@ export interface SavingsGoal extends BaseEntity {
   scope?: Scope
   /** Propriétaire quand l'épargne est personnelle. */
   memberId?: string | null
+  /** Renseigné côté appareil seulement (jamais écrit) : épargne personnelle, stockée dans l'espace privé de son propriétaire. */
+  private?: boolean
 }

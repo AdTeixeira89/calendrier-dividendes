@@ -29,7 +29,7 @@ async function deleteHousehold(db: Firestore, bucket: FileBucket, household: Doc
   await db.recursiveDelete(household.ref)
 }
 
-async function leaveHousehold(db: Firestore, household: DocumentSnapshot, uid: string, others: string[]): Promise<void> {
+async function leaveHousehold(db: Firestore, bucket: FileBucket, household: DocumentSnapshot, uid: string, others: string[]): Promise<void> {
   const data = household.data()!
   const roles = (data.roles ?? {}) as Record<string, string>
   const changes: Record<string, unknown> = {
@@ -49,8 +49,10 @@ async function leaveHousehold(db: Firestore, household: DocumentSnapshot, uid: s
   batch.update(household.ref, changes)
   batch.delete(household.ref.collection('members').doc(uid))
   await batch.commit()
-  // Ses dépenses privées vivent sous son profil de foyer : elles partent avec lui.
+  // Tout son espace privé (dépenses, revenus, épargne, documents, mémoire des imports) vit sous son profil de foyer
+  // et dans households/{hid}/private/{uid}/ côté fichiers : il part avec lui.
   await db.recursiveDelete(household.ref.collection('members').doc(uid))
+  await bucket.deleteFiles({ prefix: `households/${household.id}/private/${uid}/`, force: true })
 }
 
 /**
@@ -69,7 +71,7 @@ export async function deleteAccountData(db: Firestore, auth: Auth, bucket: FileB
       await deleteHousehold(db, bucket, household)
       report.householdsDeleted++
     } else {
-      await leaveHousehold(db, household, uid, others)
+      await leaveHousehold(db, bucket, household, uid, others)
       report.householdsLeft++
     }
   }

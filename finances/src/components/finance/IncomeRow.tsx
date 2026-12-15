@@ -14,6 +14,7 @@ export function IncomeRow({ income, onClick }: { income: Income; onClick: () => 
         <span className="subtle">
           {day} · {INCOME_TYPE_LABELS[income.type]}
           {income.recurrenceId && ' · Automatique'}
+          {income.private && ' · Privé'}
         </span>
       </span>
       <span className={`${styles.amount} num`} style={{ color: 'var(--income)' }}>

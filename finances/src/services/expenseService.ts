@@ -1,6 +1,5 @@
-import { Timestamp, onSnapshot, orderBy, query, where } from 'firebase/firestore'
-import { auth } from '@/firebase/client'
-import { householdCol, householdItemDoc, privateExpensesCol } from '@/firebase/paths'
+import { Timestamp, orderBy, where } from 'firebase/firestore'
+import { householdItemDoc } from '@/firebase/paths'
 import type { EntityInput, Expense } from '@/types'
 import type { MonthKey } from '@/utils/month'
 import { expenseBudgetMonth, expenseFetchTimestampRange } from '@/utils/budgetMonth'
@@ -15,6 +14,7 @@ import {
   updatePrivateExpense,
   upsertItem,
 } from './repository'
+import { watchSharedAndPrivate } from './privateSpace'
 
 interface Actor {
   uid: string
@@ -68,9 +68,9 @@ async function skipCopy(householdId: string, expenseId: string, actor: Actor): P
 }
 
 /**
- * Dépenses que l'utilisateur a le droit de voir, dont la date tombe dans [start, end), les
- * plus récentes en premier : celles du foyer (communes et personnelles visibles) et ses
- * propres dépenses privées, marquées `private`. Celles des autres membres ne sont jamais lues.
+ * Dépenses que l'utilisateur a le droit de voir, dont la date tombe dans [start, end), les plus récentes en
+ * premier : celles du foyer (communes) et ses propres dépenses personnelles, marquées `private`. Celles des
+ * autres membres ne sont jamais lues : elles ne sont lisibles que par leur propriétaire.
  */
 export function watchExpensesRange(
   householdId: string,
@@ -79,46 +79,15 @@ export function watchExpensesRange(
   onChange: (expenses: Expense[]) => void,
   onError: (error: Error) => void,
 ): () => void {
-  let shared: Expense[] | null = null
-  let mine: Expense[] | null = null
-  const emit = () => {
-    if (shared === null || mine === null) return
-    onChange([...shared, ...mine].sort((a, b) => b.date.toMillis() - a.date.toMillis()))
-  }
-  const range = [where('date', '>=', start), where('date', '<', end), orderBy('date', 'desc')] as const
-
-  const stopShared = onSnapshot(
-    query(householdCol(householdId, 'expenses'), ...range),
-    (snap) => {
-      shared = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Expense)
-      emit()
-    },
+  return watchSharedAndPrivate<Expense>({
+    householdId,
+    shared: 'expenses',
+    private: 'privateExpenses',
+    sharedConstraints: [where('date', '>=', start), where('date', '<', end), orderBy('date', 'desc')],
+    compare: (a, b) => b.date.toMillis() - a.date.toMillis(),
+    onChange,
     onError,
-  )
-
-  const uid = auth.currentUser?.uid
-  if (!uid) {
-    mine = []
-    emit()
-    return stopShared
-  }
-  const stopPrivate = onSnapshot(
-    query(privateExpensesCol(householdId, uid), ...range),
-    (snap) => {
-      mine = snap.docs.map((d) => ({ id: d.id, ...d.data(), private: true }) as Expense)
-      emit()
-    },
-    // L'espace privé est un plus : s'il est momentanément illisible, le reste de l'app continue.
-    (error) => {
-      console.error(error)
-      mine = []
-      emit()
-    },
-  )
-  return () => {
-    stopShared()
-    stopPrivate()
-  }
+  })
 }
 
 /**

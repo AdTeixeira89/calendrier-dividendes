@@ -42,7 +42,8 @@ export function ExpensesPage() {
   const [params, setParams] = useSearchParams()
   // Trois espaces séparés : Communes, puis un par membre ; ni totaux ni listes ne se mélangent.
   const requested = params.get('espace')
-  const space: Space = requested && members.some((m) => m.uid === requested) ? requested : COMMON_SPACE
+  // Deux espaces seulement : Communes, et le sien (privé). Celui d'un autre membre n'est lisible que par lui.
+  const space: Space = requested && requested === user.uid ? requested : COMMON_SPACE
   const spaceMember = members.find((m) => m.uid === space)
   const expenses = allExpenses && inSpace(allExpenses, space)
   const prevExpenses = allPrevExpenses && inSpace(allPrevExpenses, space)
@@ -129,7 +130,7 @@ export function ExpensesPage() {
         Dépenses {formatBudgetPeriod(month)} · celles du 1er au 5 comptent pour le mois précédent
       </p>
 
-      <SegmentedControl label="Espace" value={space} onChange={setSpace} options={[{ value: COMMON_SPACE, label: 'Communes' }, ...members.map((m) => ({ value: m.uid, label: m.displayName }))]} />
+      <SegmentedControl label="Espace" value={space} onChange={setSpace} options={[{ value: COMMON_SPACE, label: 'Communes' }, { value: user.uid, label: `${spaceMember?.displayName ?? members.find((m) => m.uid === user.uid)?.displayName ?? 'Moi'} (privé)` }]} />
 
       <StatCard label={spaceMember ? `Dépenses de ${spaceMember.displayName}` : 'Total des dépenses communes'} amount={total} tone="expense" icon={<Receipt size={16} />} higherIsBetter={false} />
 
@@ -246,11 +247,6 @@ export function ExpensesPage() {
               </li>
             ))}
           </ul>
-        )}
-        {spaceMember && spaceMember.uid !== user.uid && (
-          <p className="subtle" style={{ fontSize: 'var(--text-sm)', padding: 'var(--space-3)' }}>
-            Les dépenses que {spaceMember.displayName} a choisi de garder privées ne sont pas affichées.
-          </p>
         )}
       </Card>
 

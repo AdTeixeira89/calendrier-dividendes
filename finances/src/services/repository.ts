@@ -1,18 +1,21 @@
 import { FirebaseError } from 'firebase/app'
 import { doc, getDoc, getDocFromCache, serverTimestamp, writeBatch, type DocumentData, type DocumentReference, type WriteBatch } from 'firebase/firestore'
 import { db } from '@/firebase/client'
-import { householdCol, householdItemDoc, privateExpenseDoc, type HouseholdCollection } from '@/firebase/paths'
-import type { AuditAction } from '@/types'
-import { changedFields, pick } from '@/utils/diff'
+import { PRIVATE_TWIN, householdCol, householdItemDoc, privateCol, privateItemDoc, type HouseholdCollection, type MovableCollection, type PrivateCollection } from '@/firebase/paths'
 
 /**
- * Dépôt générique des données financières d'un foyer.
+ * Dépôt générique des données d'un foyer.
  *
- * Chaque écriture est accompagnée, dans le même batch atomique, d'une entrée
- * dans households/{hid}/auditLog : qui, quand, quels champs, anciennes et
- * nouvelles valeurs. Les pages n'écrivent jamais directement dans Firestore.
+ * Deux espaces :
+ *  - le partagé (`households/{hid}/{collection}`) : ce que le foyer a explicitement mis en commun ;
+ *  - le privé (`households/{hid}/members/{uid}/private…`) : tout ce qui est personnel, lisible par son
+ *    propriétaire seul (règles Firestore).
+ *
+ * Le journal d'audit n'est PAS écrit ici : il l'est par le serveur (Cloud Function), à partir des
+ * changements des collections partagées. Aucun client ne peut y écrire (règles Firestore) — ni fausse
+ * entrée, ni effacement — et une donnée privée n'y laisse aucune trace.
  */
-type FinancialCollection = Exclude<HouseholdCollection, 'members' | 'auditLog'>
+type SharedCollection = Exclude<HouseholdCollection, 'members' | 'auditLog'>
 
 interface Actor {
   uid: string
@@ -23,8 +26,7 @@ const READ_TIMEOUT_MS = 4000
 /**
  * Lecture « avant modification » qui ne doit jamais bloquer l'interface : le
  * cache local d'abord (les listes affichées y sont déjà), sinon le serveur,
- * mais au plus quelques secondes (réseau mobile instable) — le journal
- * d'audit perd alors l'ancienne valeur plutôt que de laisser l'app figée.
+ * mais au plus quelques secondes (réseau mobile instable).
  */
 export async function readBefore(ref: DocumentReference): Promise<DocumentData | null> {
   try {
@@ -59,187 +61,32 @@ export function reportSyncError(error: unknown): void {
   window.dispatchEvent(new CustomEvent(SYNC_ERROR_EVENT, { detail: error }))
 }
 
-function auditEntry(
-  householdId: string,
-  entityType: FinancialCollection,
-  entityId: string,
-  action: AuditAction,
-  before: DocumentData | null,
-  after: DocumentData | null,
-  actor: Actor,
-) {
-  const fields = changedFields(before, after)
-  return {
-    householdId,
-    entityType,
-    entityId,
-    action,
-    before: pick(before, fields),
-    after: pick(after, fields),
-    changedFields: fields,
-    by: actor.uid,
-    at: serverTimestamp(),
-  }
+function stamp(householdId: string, data: DocumentData, actor: Actor): DocumentData {
+  return { ...data, householdId, createdBy: actor.uid, createdAt: serverTimestamp(), updatedBy: actor.uid, updatedAt: serverTimestamp() }
 }
 
-export async function createItem(
-  householdId: string,
-  collectionName: FinancialCollection,
-  data: DocumentData,
-  actor: Actor,
-): Promise<string> {
+/** Refus des règles = le document vient d'être créé par un autre appareil. */
+const isDenied = (error: unknown) => error instanceof FirebaseError && error.code === 'permission-denied'
+
+// ---------------------------------------------------------------------------
+// Espace partagé
+// ---------------------------------------------------------------------------
+
+export async function createItem(householdId: string, collectionName: SharedCollection, data: DocumentData, actor: Actor): Promise<string> {
   const ref = doc(householdCol(householdId, collectionName))
   const batch = writeBatch(db)
-  batch.set(ref, {
-    ...data,
-    householdId,
-    createdBy: actor.uid,
-    createdAt: serverTimestamp(),
-    updatedBy: actor.uid,
-    updatedAt: serverTimestamp(),
-  })
-  batch.set(doc(householdCol(householdId, 'auditLog')), auditEntry(householdId, collectionName, ref.id, 'create', null, data, actor))
+  batch.set(ref, stamp(householdId, data, actor))
   commitInBackground(batch)
   return ref.id
 }
 
 /**
  * Crée un document à identifiant imposé, une seule fois : ne fait rien (et
- * retourne false) s'il existe déjà. Sert aux dépenses automatiques, que
- * plusieurs appareils peuvent tenter de créer en même temps.
+ * retourne false) s'il existe déjà. Sert aux créations que plusieurs appareils
+ * peuvent tenter en même temps.
  */
-export async function createItemOnce(
-  householdId: string,
-  collectionName: FinancialCollection,
-  id: string,
-  data: DocumentData,
-  actor: Actor,
-): Promise<boolean> {
+export async function createItemOnce(householdId: string, collectionName: SharedCollection, id: string, data: DocumentData, actor: Actor): Promise<boolean> {
   const ref = householdItemDoc(householdId, collectionName, id)
-  if ((await getDoc(ref)).exists()) return false
-  const batch = writeBatch(db)
-  batch.set(ref, {
-    ...data,
-    householdId,
-    createdBy: actor.uid,
-    createdAt: serverTimestamp(),
-    updatedBy: actor.uid,
-    updatedAt: serverTimestamp(),
-  })
-  batch.set(doc(householdCol(householdId, 'auditLog')), auditEntry(householdId, collectionName, id, 'create', null, data, actor))
-  try {
-    await batch.commit()
-    return true
-  } catch (error) {
-    // Refus des règles = le document vient d'être créé par un autre appareil.
-    if (error instanceof FirebaseError && error.code === 'permission-denied') return false
-    throw error
-  }
-}
-
-const CHUNK = 100
-
-/**
- * Crée plusieurs documents à identifiant imposé, ignorant ceux qui existent
- * déjà (réimport d'un même relevé). Par lots de 100 : 2 écritures chacun
- * (document + journal), sous la limite de 500 d'un batch Firestore.
- * Retourne le nombre de documents réellement créés.
- */
-export async function createItemsOnce(
-  householdId: string,
-  collectionName: FinancialCollection,
-  items: { id: string; data: DocumentData }[],
-  actor: Actor,
-): Promise<number> {
-  let created = 0
-  for (let start = 0; start < items.length; start += CHUNK) {
-    const chunk = items.slice(start, start + CHUNK)
-    const existing = await Promise.all(chunk.map((item) => getDoc(householdItemDoc(householdId, collectionName, item.id))))
-    const fresh = chunk.filter((_, i) => !existing[i]!.exists())
-    if (fresh.length === 0) continue
-    const batch = writeBatch(db)
-    for (const item of fresh) {
-      batch.set(householdItemDoc(householdId, collectionName, item.id), {
-        ...item.data,
-        householdId,
-        createdBy: actor.uid,
-        createdAt: serverTimestamp(),
-        updatedBy: actor.uid,
-        updatedAt: serverTimestamp(),
-      })
-      batch.set(doc(householdCol(householdId, 'auditLog')), auditEntry(householdId, collectionName, item.id, 'create', null, item.data, actor))
-    }
-    try {
-      await batch.commit()
-      created += fresh.length
-    } catch (error) {
-      if (!(error instanceof FirebaseError && error.code === 'permission-denied')) throw error
-      // Un autre appareil a créé l'un d'eux entre-temps : on reprend un par un.
-      for (const item of fresh) if (await createItemOnce(householdId, collectionName, item.id, item.data, actor)) created++
-    }
-  }
-  return created
-}
-
-/**
- * Crée ou remplace les champs d'un document à identifiant imposé (réglages) :
- * création complète s'il n'existe pas, sinon mise à jour. Journalisé, sans
- * attendre l'accusé serveur.
- */
-export async function upsertItem(
-  householdId: string,
-  collectionName: FinancialCollection,
-  id: string,
-  data: DocumentData,
-  actor: Actor,
-  options: { audit?: boolean } = {},
-): Promise<void> {
-  const audit = options.audit ?? true
-  const ref = householdItemDoc(householdId, collectionName, id)
-  const before = await readBefore(ref)
-  const batch = writeBatch(db)
-  if (before) {
-    batch.update(ref, { ...data, updatedBy: actor.uid, updatedAt: serverTimestamp() })
-    if (audit) batch.set(doc(householdCol(householdId, 'auditLog')), auditEntry(householdId, collectionName, id, 'update', before, { ...before, ...data }, actor))
-  } else {
-    batch.set(ref, { ...data, householdId, createdBy: actor.uid, createdAt: serverTimestamp(), updatedBy: actor.uid, updatedAt: serverTimestamp() })
-    if (audit) batch.set(doc(householdCol(householdId, 'auditLog')), auditEntry(householdId, collectionName, id, 'create', null, data, actor))
-  }
-  commitInBackground(batch)
-}
-
-export async function updateItem(
-  householdId: string,
-  collectionName: FinancialCollection,
-  id: string,
-  changes: DocumentData,
-  actor: Actor,
-): Promise<void> {
-  const ref = householdItemDoc(householdId, collectionName, id)
-  const before = await readBefore(ref)
-  const after = { ...before, ...changes }
-  const batch = writeBatch(db)
-  batch.update(ref, { ...changes, updatedBy: actor.uid, updatedAt: serverTimestamp() })
-  batch.set(doc(householdCol(householdId, 'auditLog')), auditEntry(householdId, collectionName, id, 'update', before, after, actor))
-  commitInBackground(batch)
-}
-
-/**
- * Dépenses privées : même schéma, mais rangées dans l'espace personnel de leur
- * auteur et sans entrée dans le journal (lisible par tous les membres : il
- * révélerait montant et libellé).
- */
-export async function createPrivateExpense(householdId: string, data: DocumentData, actor: Actor): Promise<string> {
-  const ref = doc(householdCol(householdId, 'expenses'))
-  const batch = writeBatch(db)
-  batch.set(privateExpenseDoc(householdId, actor.uid, ref.id), stamp(householdId, data, actor))
-  commitInBackground(batch)
-  return ref.id
-}
-
-/** Création idempotente (identifiant imposé) d'une dépense privée : false si elle existe déjà. */
-export async function createPrivateExpenseOnce(householdId: string, id: string, data: DocumentData, actor: Actor): Promise<boolean> {
-  const ref = privateExpenseDoc(householdId, actor.uid, id)
   if ((await getDoc(ref)).exists()) return false
   const batch = writeBatch(db)
   batch.set(ref, stamp(householdId, data, actor))
@@ -247,57 +94,155 @@ export async function createPrivateExpenseOnce(householdId: string, id: string, 
     await batch.commit()
     return true
   } catch (error) {
-    if (error instanceof FirebaseError && error.code === 'permission-denied') return false
+    if (isDenied(error)) return false
     throw error
   }
 }
 
-export async function updatePrivateExpense(householdId: string, id: string, changes: DocumentData, actor: Actor): Promise<void> {
+/** Écritures par lot : une par document, sous la limite de 500 d'un batch Firestore. */
+const CHUNK = 400
+
+type Existing = (id: string) => DocumentReference
+
+/**
+ * Crée plusieurs documents à identifiant imposé, ignorant ceux qui existent
+ * déjà (réimport d'un même relevé). Retourne le nombre de documents réellement créés.
+ */
+async function createManyOnce(
+  refOf: Existing,
+  items: { id: string; data: DocumentData }[],
+  householdId: string,
+  actor: Actor,
+  createOne: (id: string, data: DocumentData) => Promise<boolean>,
+): Promise<number> {
+  let created = 0
+  for (let start = 0; start < items.length; start += CHUNK) {
+    const chunk = items.slice(start, start + CHUNK)
+    const existing = await Promise.all(chunk.map((item) => getDoc(refOf(item.id))))
+    const fresh = chunk.filter((_, i) => !existing[i]!.exists())
+    if (fresh.length === 0) continue
+    const batch = writeBatch(db)
+    for (const item of fresh) batch.set(refOf(item.id), stamp(householdId, item.data, actor))
+    try {
+      await batch.commit()
+      created += fresh.length
+    } catch (error) {
+      if (!isDenied(error)) throw error
+      // Un autre appareil a créé l'un d'eux entre-temps : on reprend un par un.
+      for (const item of fresh) if (await createOne(item.id, item.data)) created++
+    }
+  }
+  return created
+}
+
+export function createItemsOnce(householdId: string, collectionName: SharedCollection, items: { id: string; data: DocumentData }[], actor: Actor): Promise<number> {
+  return createManyOnce((id) => householdItemDoc(householdId, collectionName, id), items, householdId, actor, (id, data) => createItemOnce(householdId, collectionName, id, data, actor))
+}
+
+/**
+ * Crée ou remplace les champs d'un document à identifiant imposé (réglages) :
+ * création complète s'il n'existe pas, sinon mise à jour.
+ */
+export async function upsertItem(householdId: string, collectionName: SharedCollection, id: string, data: DocumentData, actor: Actor): Promise<void> {
+  const ref = householdItemDoc(householdId, collectionName, id)
+  const before = await readBefore(ref)
   const batch = writeBatch(db)
-  batch.update(privateExpenseDoc(householdId, actor.uid, id), { ...changes, updatedBy: actor.uid, updatedAt: serverTimestamp() })
+  if (before) batch.update(ref, { ...data, updatedBy: actor.uid, updatedAt: serverTimestamp() })
+  else batch.set(ref, stamp(householdId, data, actor))
   commitInBackground(batch)
 }
 
-export async function deletePrivateExpense(householdId: string, id: string, actor: Actor): Promise<void> {
+export async function updateItem(householdId: string, collectionName: SharedCollection, id: string, changes: DocumentData, actor: Actor): Promise<void> {
   const batch = writeBatch(db)
-  batch.delete(privateExpenseDoc(householdId, actor.uid, id))
+  batch.update(householdItemDoc(householdId, collectionName, id), { ...changes, updatedBy: actor.uid, updatedAt: serverTimestamp() })
+  commitInBackground(batch)
+}
+
+export async function deleteItem(householdId: string, collectionName: SharedCollection, id: string, _actor?: Actor): Promise<void> {
+  void _actor
+  const batch = writeBatch(db)
+  batch.delete(householdItemDoc(householdId, collectionName, id))
+  commitInBackground(batch)
+}
+
+// ---------------------------------------------------------------------------
+// Espace privé du membre connecté (`actor`) : jamais celui d'un autre
+// ---------------------------------------------------------------------------
+
+export async function createPrivateItem(householdId: string, name: PrivateCollection, data: DocumentData, actor: Actor): Promise<string> {
+  const ref = doc(privateCol(householdId, actor.uid, name))
+  const batch = writeBatch(db)
+  batch.set(ref, stamp(householdId, data, actor))
+  commitInBackground(batch)
+  return ref.id
+}
+
+/** Création idempotente (identifiant imposé) : false si le document existe déjà. */
+export async function createPrivateItemOnce(householdId: string, name: PrivateCollection, id: string, data: DocumentData, actor: Actor): Promise<boolean> {
+  const ref = privateItemDoc(householdId, actor.uid, name, id)
+  if ((await getDoc(ref)).exists()) return false
+  const batch = writeBatch(db)
+  batch.set(ref, stamp(householdId, data, actor))
+  try {
+    await batch.commit()
+    return true
+  } catch (error) {
+    if (isDenied(error)) return false
+    throw error
+  }
+}
+
+export function createPrivateItemsOnce(householdId: string, name: PrivateCollection, items: { id: string; data: DocumentData }[], actor: Actor): Promise<number> {
+  return createManyOnce((id) => privateItemDoc(householdId, actor.uid, name, id), items, householdId, actor, (id, data) => createPrivateItemOnce(householdId, name, id, data, actor))
+}
+
+export async function updatePrivateItem(householdId: string, name: PrivateCollection, id: string, changes: DocumentData, actor: Actor): Promise<void> {
+  const batch = writeBatch(db)
+  batch.update(privateItemDoc(householdId, actor.uid, name, id), { ...changes, updatedBy: actor.uid, updatedAt: serverTimestamp() })
+  commitInBackground(batch)
+}
+
+export async function deletePrivateItem(householdId: string, name: PrivateCollection, id: string, actor: Actor): Promise<void> {
+  const batch = writeBatch(db)
+  batch.delete(privateItemDoc(householdId, actor.uid, name, id))
+  commitInBackground(batch)
+}
+
+/** Réglage privé à identifiant imposé : création complète ou mise à jour. */
+export async function upsertPrivateItem(householdId: string, name: PrivateCollection, id: string, data: DocumentData, actor: Actor): Promise<void> {
+  const ref = privateItemDoc(householdId, actor.uid, name, id)
+  const before = await readBefore(ref)
+  const batch = writeBatch(db)
+  if (before) batch.update(ref, { ...data, updatedBy: actor.uid, updatedAt: serverTimestamp() })
+  else batch.set(ref, stamp(householdId, data, actor))
   commitInBackground(batch)
 }
 
 /**
- * Passe une dépense du partagé au privé (ou l'inverse) en conservant son identifiant,
- * dans un même batch : jamais visible aux deux endroits, jamais perdue.
+ * Passe une donnée du partagé au privé (ou l'inverse) en conservant son identifiant, dans un même batch :
+ * jamais visible aux deux endroits, jamais perdue. Le journal du foyer (écrit par le serveur) ne garde,
+ * pour une donnée privatisée, que la mention « privatisée » — sans montant, libellé, note ni ticket.
  */
-export async function moveExpense(householdId: string, id: string, data: DocumentData, toPrivate: boolean, actor: Actor): Promise<void> {
-  const publicRef = householdItemDoc(householdId, 'expenses', id)
+export async function moveItem(householdId: string, name: MovableCollection, id: string, data: DocumentData, toPrivate: boolean, actor: Actor): Promise<void> {
+  const sharedRef = householdItemDoc(householdId, name, id)
+  const privateRef = privateItemDoc(householdId, actor.uid, PRIVATE_TWIN[name], id)
   const batch = writeBatch(db)
   if (toPrivate) {
-    const before = await readBefore(publicRef)
-    batch.delete(publicRef)
-    batch.set(privateExpenseDoc(householdId, actor.uid, id), stamp(householdId, data, actor))
-    batch.set(doc(householdCol(householdId, 'auditLog')), auditEntry(householdId, 'expenses', id, 'delete', before, null, actor))
+    batch.delete(sharedRef)
+    batch.set(privateRef, stamp(householdId, data, actor))
   } else {
-    batch.delete(privateExpenseDoc(householdId, actor.uid, id))
-    batch.set(publicRef, stamp(householdId, data, actor))
-    batch.set(doc(householdCol(householdId, 'auditLog')), auditEntry(householdId, 'expenses', id, 'create', null, data, actor))
+    batch.delete(privateRef)
+    batch.set(sharedRef, stamp(householdId, data, actor))
   }
   commitInBackground(batch)
 }
 
-function stamp(householdId: string, data: DocumentData, actor: Actor): DocumentData {
-  return { ...data, householdId, createdBy: actor.uid, createdAt: serverTimestamp(), updatedBy: actor.uid, updatedAt: serverTimestamp() }
-}
+// ---------------------------------------------------------------------------
+// Dépenses privées : raccourcis historiques
+// ---------------------------------------------------------------------------
 
-export async function deleteItem(
-  householdId: string,
-  collectionName: FinancialCollection,
-  id: string,
-  actor: Actor,
-): Promise<void> {
-  const ref = householdItemDoc(householdId, collectionName, id)
-  const before = await readBefore(ref)
-  const batch = writeBatch(db)
-  batch.delete(ref)
-  batch.set(doc(householdCol(householdId, 'auditLog')), auditEntry(householdId, collectionName, id, 'delete', before, null, actor))
-  commitInBackground(batch)
-}
+export const createPrivateExpense = (householdId: string, data: DocumentData, actor: Actor) => createPrivateItem(householdId, 'privateExpenses', data, actor)
+export const createPrivateExpenseOnce = (householdId: string, id: string, data: DocumentData, actor: Actor) => createPrivateItemOnce(householdId, 'privateExpenses', id, data, actor)
+export const updatePrivateExpense = (householdId: string, id: string, changes: DocumentData, actor: Actor) => updatePrivateItem(householdId, 'privateExpenses', id, changes, actor)
+export const deletePrivateExpense = (householdId: string, id: string, actor: Actor) => deletePrivateItem(householdId, 'privateExpenses', id, actor)
+export const moveExpense = (householdId: string, id: string, data: DocumentData, toPrivate: boolean, actor: Actor) => moveItem(householdId, 'expenses', id, data, toPrivate, actor)

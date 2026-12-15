@@ -13,11 +13,15 @@ export function assertUploadable(file: File): void {
   }
 }
 
-/** Dépose un fichier dans households/{householdId}/{folder}/ et renvoie son chemin Storage. */
-export async function uploadHouseholdFile(householdId: string, folder: StorageFolder, file: File): Promise<string> {
+/**
+ * Dépose un fichier et renvoie son chemin Storage : dans households/{householdId}/{folder}/ (partagé avec le foyer)
+ * ou, avec `ownerUid`, dans households/{householdId}/private/{ownerUid}/{folder}/ (lisible par son propriétaire seul).
+ */
+export async function uploadHouseholdFile(householdId: string, folder: StorageFolder, file: File, ownerUid?: string): Promise<string> {
   assertUploadable(file)
   const extension = file.name.includes('.') ? file.name.split('.').pop() : file.type.split('/')[1]
-  const path = `households/${householdId}/${folder}/${crypto.randomUUID()}.${extension}`
+  const base = ownerUid ? `households/${householdId}/private/${ownerUid}` : `households/${householdId}`
+  const path = `${base}/${folder}/${crypto.randomUUID()}.${extension}`
   await uploadBytes(ref(storage, path), file, { contentType: file.type })
   return path
 }

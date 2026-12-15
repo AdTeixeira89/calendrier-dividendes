@@ -11,7 +11,7 @@ import { useCategories } from '@/hooks/useCategories'
 import { useCurrentUser } from '@/hooks/useAuth'
 import { useDocuments } from '@/hooks/useDocuments'
 import { useHousehold } from '@/hooks/useHousehold'
-import { deleteDocument } from '@/services/documentService'
+import { deleteDocument, moveDocument } from '@/services/documentService'
 import { getFileUrl } from '@/services/storageService'
 import type { AppDocument } from '@/types'
 import { DOCUMENT_KIND_LABELS } from '@/types/document'
@@ -93,6 +93,7 @@ export function DocumentsPage() {
             <p className="subtle">
               {DOCUMENT_KIND_LABELS[viewing.kind]} · ajouté le {viewing.createdAt ? viewing.createdAt.toDate().toLocaleDateString('fr-FR') : '…'}
             </p>
+            <Notice tone="info">{viewing.private ? 'Document privé : seul vous le voyez.' : 'Document partagé : tous les membres du foyer le voient.'}</Notice>
             <Button
               icon={<ExternalLink size={18} />}
               onClick={async () => {
@@ -105,12 +106,24 @@ export function DocumentsPage() {
             >
               Ouvrir le document
             </Button>
+            {(viewing.private || viewing.createdBy === user.uid) && (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  void moveDocument(household.id, viewing, !viewing.private, user)
+                    .then(() => setViewing(null))
+                    .catch((err: unknown) => setError(toUserMessage(err)))
+                }}
+              >
+                {viewing.private ? 'Partager avec le foyer' : 'Rendre privé'}
+              </Button>
+            )}
             <ConfirmButton
               label="Supprimer"
               icon={<Trash2 size={18} />}
               question={`Supprimer « ${viewing.name} » ?`}
               onConfirm={() => {
-                void deleteDocument(household.id, viewing.id, viewing.storagePath, user)
+                void deleteDocument(household.id, viewing, user)
                   .then(() => setViewing(null))
                   .catch((err: unknown) => setError(toUserMessage(err)))
               }}

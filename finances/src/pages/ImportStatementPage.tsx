@@ -215,7 +215,7 @@ export function ImportStatementPage() {
                   {toCheck} dépense{toCheck > 1 ? 's' : ''} sans catégorie reconnue : choisissez-{toCheck > 1 ? 'les' : 'la'}, sinon {toCheck > 1 ? 'elles iront' : 'elle ira'} dans « Autres ».
                 </Notice>
               )}
-              <SegmentedControl label="Dépenses importées dans l'espace" value={space} onChange={setSpace} options={[{ value: COMMON_SPACE, label: 'Communes' }, ...members.map((m) => ({ value: m.uid, label: m.displayName }))]} />
+              <SegmentedControl label="Dépenses importées dans l'espace" value={space} onChange={setSpace} options={[{ value: COMMON_SPACE, label: 'Communes' }, { value: user.uid, label: `${members.find((m) => m.uid === user.uid)?.displayName ?? 'Moi'} (privé)` }]} />
               <Button size="lg" block loading={importing} disabled={selected.length === 0 || !fallbackCategoryId || !canWrite} onClick={() => void onImport()}>
                 Importer {selected.length} opération{selected.length > 1 ? 's' : ''}
               </Button>

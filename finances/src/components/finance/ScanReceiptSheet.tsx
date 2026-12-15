@@ -3,6 +3,7 @@ import { Camera, ScanLine } from 'lucide-react'
 import { Button, Notice, Sheet, Spinner } from '@/components/ui'
 import { recognizeReceiptText } from '@/ocr/recognize'
 import { parseReceiptText } from '@/ocr/parseReceipt'
+import { useCurrentUser } from '@/hooks/useAuth'
 import { useHousehold } from '@/hooks/useHousehold'
 import { uploadHouseholdFile } from '@/services/storageService'
 import { toUserMessage } from '@/utils/firebaseErrors'
@@ -24,6 +25,7 @@ type Step = 'pick' | 'analyzing' | 'error'
  * toujours dans le formulaire de dépense qui s'ouvre ensuite.
  */
 export function ScanReceiptSheet({ open, onClose, onExtracted }: ScanReceiptSheetProps) {
+  const user = useCurrentUser()
   const { household } = useHousehold()
   const [step, setStep] = useState<Step>('pick')
   const [error, setError] = useState<string | null>(null)
@@ -41,7 +43,8 @@ export function ScanReceiptSheet({ open, onClose, onExtracted }: ScanReceiptShee
       // Le ticket est déposé même si la lecture automatique échoue ensuite :
       // l'utilisateur pourra toujours saisir les champs à la main avec la
       // photo jointe. Seul un échec du dépôt du fichier bloque le scan.
-      const receiptPath = await uploadHouseholdFile(household.id, 'receipts', file)
+      // Le ticket est d'abord privé (dossier de son auteur) : s'il est joint à une dépense commune, le serveur le déplace chez le foyer.
+      const receiptPath = await uploadHouseholdFile(household.id, 'receipts', file, user.uid)
       let extraction = { merchant: null as string | null, date: null as string | null, totalCents: null as number | null }
       try {
         extraction = parseReceiptText(await recognizeReceiptText(file))

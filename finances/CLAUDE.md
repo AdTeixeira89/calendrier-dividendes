@@ -20,7 +20,8 @@ Si la réponse est non à la 1 ou à la 2, on ne la fait pas. Le dire à l'utili
 - Mobile d'abord : cibles tactiles ≥ 44 px, champs à 16 px, zones sûres, tailles d'écran variées (petit iPhone à tablette).
 - Les chiffres ne sont jamais inventés : calculs déterministes testés (`utils/`), pas de valeur estimée présentée comme un fait.
 - Données financières = données sensibles : règles de sécurité Firestore testées, secrets hors du code et hors des journaux.
-- Toute écriture financière est journalisée (`services/repository.ts`) ; les pages ne parlent jamais à Firestore directement.
+- Le journal d'audit est écrit par le serveur seul (Cloud Function `auditHousehold`) : aucune écriture client. Les pages ne parlent jamais à Firestore directement (`services/`).
+- Ce qui est personnel est privé : il vit sous `households/{hid}/members/{uid}/private*`, lisible par son seul propriétaire. Les collections du foyer ne contiennent que ce qui est explicitement partagé (`scope: 'shared'`).
 - Une fonctionnalité qui vit côté web ne doit pas dépendre d'API réservées au navigateur sans solution native équivalente.
 - Mises à jour : privilégier ce qui se déploie sans repasser par les stores (web, règles, Cloud Functions).
 

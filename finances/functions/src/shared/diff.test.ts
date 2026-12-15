@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { changedFields, pick } from './diff'
+import { changedFields, pick } from './diff.js'
 
 describe('journal des modifications', () => {
   it('détecte les champs modifiés en ignorant les champs techniques', () => {

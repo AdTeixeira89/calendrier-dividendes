@@ -35,5 +35,5 @@ export function watchHomePrefs(householdId: string, uid: string, onChange: (pref
 }
 
 export function saveHomePref(householdId: string, uid: string, key: keyof HomePrefs, value: HomeView): Promise<void> {
-  return upsertItem(householdId, 'settings', docId(uid), { [key]: value }, { uid }, { audit: false })
+  return upsertItem(householdId, 'settings', docId(uid), { [key]: value }, { uid })
 }

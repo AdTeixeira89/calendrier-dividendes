@@ -29,7 +29,7 @@ export function IncomeFormSheet({ open, onClose, income, defaultDate }: IncomeFo
   const [type, setType] = useState<IncomeType>(income?.type ?? 'salary')
   const [label, setLabel] = useState(income?.label ?? '')
   const [memberId, setMemberId] = useState(income?.memberId ?? user.uid)
-  const [scope, setScope] = useState<Scope>(income?.scope ?? 'personal')
+  const [scope, setScope] = useState<Scope>(income ? (income.private ? 'personal' : 'shared') : 'personal')
   const [frequency, setFrequency] = useState<IncomeFrequency>(income?.frequency ?? 'monthly')
   const [note, setNote] = useState(income?.note ?? '')
   const [error, setError] = useState<string | null>(null)
@@ -45,14 +45,16 @@ export function IncomeFormSheet({ open, onClose, income, defaultDate }: IncomeFo
       date: toTimestamp(date),
       type,
       label: label.trim() || null,
-      memberId: memberId || null,
+      // Un revenu personnel est toujours celui de son auteur (il vit dans son espace privé).
+      memberId: scope === 'personal' ? user.uid : memberId || null,
       scope,
       frequency,
       note: note.trim() || null,
     }
     try {
-      if (income) await updateIncome(household.id, income.id, data, user)
-      else await createIncome(household.id, data, user)
+      const isPrivate = scope === 'personal'
+      if (income) await updateIncome(household.id, income, data, user, isPrivate)
+      else await createIncome(household.id, data, user, isPrivate)
       onClose()
     } catch (err) {
       setError(toUserMessage(err))
@@ -65,7 +67,7 @@ export function IncomeFormSheet({ open, onClose, income, defaultDate }: IncomeFo
     if (!income) return
     setLoading(true)
     try {
-      await deleteIncome(household.id, income.id, user)
+      await deleteIncome(household.id, income, user)
       onClose()
     } catch (err) {
       setError(toUserMessage(err))
@@ -89,17 +91,22 @@ export function IncomeFormSheet({ open, onClose, income, defaultDate }: IncomeFo
               </option>
             ))}
           </Select>
-          <Select label="Reçu par" value={memberId} onChange={(e) => setMemberId(e.target.value)}>
-            {members.map((m) => (
-              <option key={m.uid} value={m.uid}>
-                {m.displayName}
-              </option>
-            ))}
-          </Select>
+          {scope === 'shared' && (
+            <Select label="Reçu par" value={memberId} onChange={(e) => setMemberId(e.target.value)}>
+              {members.map((m) => (
+                <option key={m.uid} value={m.uid}>
+                  {m.displayName}
+                </option>
+              ))}
+            </Select>
+          )}
         </div>
         <TextField label="Libellé (facultatif)" placeholder="Ex. Employeur, locataire…" maxLength={120} value={label} onChange={(e) => setLabel(e.target.value)} />
         <SegmentedControl label="Fréquence" value={frequency} onChange={setFrequency} options={FREQUENCIES.map((f) => ({ value: f, label: INCOME_FREQUENCY_LABELS[f] }))} />
-        <SegmentedControl label="Portée" value={scope} onChange={setScope} options={[{ value: 'personal', label: 'Personnel' }, { value: 'shared', label: 'Foyer' }]} />
+        <SegmentedControl label="Portée" value={scope} onChange={setScope} options={[{ value: 'personal', label: 'Privé (vous seul)' }, { value: 'shared', label: 'Partagé avec le foyer' }]} />
+        <p className="subtle" style={{ fontSize: 'var(--text-sm)' }}>
+          {scope === 'personal' ? 'Ce revenu reste privé : seul vous le voyez.' : 'Tous les membres du foyer verront ce revenu.'}
+        </p>
         <TextArea label="Commentaire (facultatif)" maxLength={280} value={note} onChange={(e) => setNote(e.target.value)} />
         <Button type="submit" size="lg" block loading={loading}>
           {income ? 'Enregistrer' : 'Ajouter le revenu'}

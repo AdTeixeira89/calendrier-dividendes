@@ -1,11 +1,12 @@
 import { COMMON_SPACE, spaceFields, type Space } from '@/utils/spaces'
 import { Timestamp } from 'firebase/firestore'
+import { cleanBankLabel } from '@shared/cleanLabel'
 import { guessPaymentMethod } from '@/utils/categorize'
 import type { PreviewRow } from '@/utils/statementImport'
 import type { Category } from '@/types'
 import { saveCategoryRules } from './categoryRulesService'
 import { ensureProCategories } from './categoryService'
-import { createItemsOnce } from './repository'
+import { createItemsOnce, createPrivateItemsOnce } from './repository'
 
 interface Actor {
   uid: string
@@ -24,8 +25,13 @@ export interface ImportResult {
  * chaque opération est déduit de son contenu : réimporter un relevé, ou un
  * relevé qui en chevauche un autre, ne crée jamais de doublon.
  */
-/** `space` : où ranger les dépenses importées (communes par défaut, ou l'espace personnel d'un membre). */
+/**
+ * `space` : où ranger les dépenses importées — communes (partagées) par défaut, ou son propre espace personnel,
+ * PRIVÉ : importées comme des saisies manuelles, elles ne sont lisibles que par leur propriétaire. Un revenu
+ * personnel (salaire…) est privé lui aussi ; seul un versement d'un membre au budget commun est partagé.
+ */
 export async function importStatement(householdId: string, rows: PreviewRow[], fallbackCategoryId: string, actor: Actor, space: Space = COMMON_SPACE, categories: Category[] = [], members: { uid: string; displayName: string }[] = []): Promise<ImportResult> {
+  if (space !== COMMON_SPACE && space !== actor.uid) throw new Error("On ne peut importer que dans les dépenses communes ou dans son propre espace.")
   const target = spaceFields(space, actor.uid)
   // Frais d'entreprise : uniquement dans un espace personnel ; leurs catégories « pro » sont créées au besoin.
   const personal = target.scope === 'personal'
@@ -43,7 +49,7 @@ export async function importStatement(householdId: string, rows: PreviewRow[], f
         memberId: target.memberId,
         scope: target.scope,
         kind: 'one_off',
-        note: r.label.slice(0, 280),
+        note: cleanBankLabel(r.label),
         receiptPath: null,
         source: 'import',
         // Rangée par défaut (aucune catégorie reconnue ni choisie) : elle n'apprendra rien aux prochains relevés.
@@ -51,26 +57,34 @@ export async function importStatement(householdId: string, rows: PreviewRow[], f
         ...(personal && r.business ? { business: r.business } : {}),
       },
     }))
-  const incomes = rows
+  const incomeRows = rows
     .filter((r) => r.kind === 'income')
     .map((r) => {
-      // Virement d'un membre vers le compte commun : revenu de cette personne, daté du relevé (pas un revenu récurrent).
+      // Virement d'un membre vers le compte commun : revenu de cette personne, partagé, daté du relevé (pas un revenu récurrent).
       const contributor = members.find((m) => m.uid === r.contributorId)
       return {
-        id: r.id,
-        data: {
-          amountCents: r.amountCents,
-          date: Timestamp.fromDate(r.date),
-          type: contributor ? 'contribution' : r.incomeType,
-          label: contributor ? `Versement de ${contributor.displayName}` : r.merchant,
-          memberId: contributor ? contributor.uid : actor.uid,
-          scope: 'shared',
-          frequency: !contributor && r.incomeMonthly ? 'monthly' : 'one_off',
-          note: r.label.slice(0, 280),
+        shared: Boolean(contributor),
+        item: {
+          id: r.id,
+          data: {
+            amountCents: r.amountCents,
+            date: Timestamp.fromDate(r.date),
+            type: contributor ? 'contribution' : r.incomeType,
+            label: contributor ? `Versement de ${contributor.displayName}` : r.merchant,
+            memberId: contributor ? contributor.uid : actor.uid,
+            scope: contributor ? 'shared' : 'personal',
+            frequency: !contributor && r.incomeMonthly ? 'monthly' : 'one_off',
+            note: cleanBankLabel(r.label),
+          },
         },
       }
     })
-  const created = (await createItemsOnce(householdId, 'expenses', expenses, actor)) + (await createItemsOnce(householdId, 'incomes', incomes, actor))
+  const sharedIncomes = incomeRows.filter((r) => r.shared).map((r) => r.item)
+  const privateIncomes = incomeRows.filter((r) => !r.shared).map((r) => r.item)
+  const created =
+    (personal ? await createPrivateItemsOnce(householdId, 'privateExpenses', expenses, actor) : await createItemsOnce(householdId, 'expenses', expenses, actor)) +
+    (await createItemsOnce(householdId, 'incomes', sharedIncomes, actor)) +
+    (await createPrivateItemsOnce(householdId, 'privateIncomes', privateIncomes, actor))
   // Chaque catégorie choisie ou confirmée est retenue pour les relevés suivants (la dernière choix remplace la précédente).
   const remembered = await saveCategoryRules(
     householdId,

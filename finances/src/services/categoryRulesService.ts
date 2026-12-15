@@ -1,8 +1,8 @@
 import { onSnapshot } from 'firebase/firestore'
-import { householdItemDoc } from '@/firebase/paths'
+import { privateItemDoc } from '@/firebase/paths'
 import type { BusinessKind } from '@/types'
 import { rememberBusiness, rememberCategories, rememberContributions, type BusinessRules, type CategoryRules, type ContributionRules } from '@/utils/categorize'
-import { readBefore, upsertItem } from './repository'
+import { readBefore, upsertPrivateItem } from './repository'
 
 interface Actor {
   uid: string
@@ -15,10 +15,14 @@ export interface StatementMemory {
   contributions: ContributionRules
 }
 
-/** Ce que le foyer a retenu des imports de relevé (`settings/categoryRules`) : catégories par commerçant et frais d'entreprise. */
-export function watchCategoryRules(householdId: string, onChange: (memory: StatementMemory) => void, onError: (error: Error) => void): () => void {
+/**
+ * Ce que CETTE personne a retenu de ses imports de relevé : catégories par commerçant, frais d'entreprise, versements.
+ * Stocké dans son espace privé (`members/{uid}/privateSettings/categoryRules`) : les commerçants d'un relevé personnel
+ * ne doivent pas être lisibles par les autres membres.
+ */
+export function watchCategoryRules(householdId: string, uid: string, onChange: (memory: StatementMemory) => void, onError: (error: Error) => void): () => void {
   return onSnapshot(
-    householdItemDoc(householdId, 'settings', 'categoryRules'),
+    privateItemDoc(householdId, uid, 'privateSettings', 'categoryRules'),
     (snap) => {
       const data = snap.exists() ? snap.data() : {}
       onChange({ rules: (data.rules as CategoryRules | undefined) ?? {}, business: (data.business as BusinessRules | undefined) ?? {}, contributions: (data.contributions as ContributionRules | undefined) ?? {} })
@@ -40,10 +44,10 @@ export async function saveCategoryRules(
   const learned = rows.filter((r) => r.categoryId)
   const contributions = options.contributions ?? []
   if (learned.length === 0 && !options.business && contributions.length === 0) return 0
-  const existing = await readBefore(householdItemDoc(householdId, 'settings', 'categoryRules'))
+  const existing = await readBefore(privateItemDoc(householdId, actor.uid, 'privateSettings', 'categoryRules'))
   const data: Record<string, unknown> = { rules: rememberCategories(learned, (existing?.rules as CategoryRules | undefined) ?? {}) }
   if (contributions.length > 0) data.contributions = rememberContributions(contributions, (existing?.contributions as ContributionRules | undefined) ?? {})
   if (options.business) data.business = rememberBusiness(rows.map((r) => ({ label: r.label, business: r.business ?? null })), (existing?.business as BusinessRules | undefined) ?? {})
-  await upsertItem(householdId, 'settings', 'categoryRules', data, actor, { audit: false })
+  await upsertPrivateItem(householdId, 'privateSettings', 'categoryRules', data, actor)
   return learned.length
 }

@@ -1,17 +1,26 @@
 rules_version = '2';
 
 // =============================================================================
-// Règles de sécurité Firestore — Finances du foyer
+// Règles de sécurité Firestore — Monelya
 //
 // Principe : tout est refusé par défaut. Un utilisateur authentifié ne peut
 // lire / écrire que :
 //   - son propre profil  (users/{uid})
 //   - les foyers dont il est membre (households/{hid}.memberIds)
 //   - une invitation dont il connaît le code (lecture unitaire, jamais de liste)
-// Les rôles sont stockés dans households/{hid}.roles :
+// Rôles (households/{hid}.roles) :
 //   owner  : fondateur, gère les membres
-//   member : lecture + écriture des données financières
+//   member : lecture + écriture des données du foyer
 //   viewer : lecture seule (réservé : enfant, conseiller…)
+//
+// CONFIDENTIALITÉ : ce qui est personnel est PRIVÉ.
+//   - Les collections du foyer (expenses, incomes, savingsGoals, documents…) ne
+//     contiennent que ce qui est explicitement partagé (scope == 'shared').
+//   - Le personnel vit sous households/{hid}/members/{uid}/private* : seul son
+//     propriétaire le lit, le modifie, le supprime (lecteur et autres membres inclus).
+//   - Le journal d'audit n'est écrit que par le serveur (Cloud Functions, qui
+//     contournent ces règles) : aucune écriture client, ni création, ni suppression.
+//   - Chaque collection a un schéma strict : champs autorisés, types, bornes.
 // =============================================================================
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -72,19 +81,213 @@ service cloud.firestore {
         && after.usedBy == uid();
     }
 
-    // Collections de données financières rattachées à un foyer.
-    function isFinancialCollection(name) {
-      return name in [
-        'incomes', 'recurringIncomes', 'expenses', 'categories', 'budgets', 'debts', 'savingsGoals',
-        'goals', 'assets', 'subscriptions', 'documents', 'receipts', 'alerts',
-        'reports', 'settings'
-      ];
+    // ------------------------------------------------------- schémas stricts
+    // Montants en centimes entiers, plafonnés à 1 milliard d'euros.
+    function reqInt(d, k, lo, hi) {
+      return d.get(k, null) is int && d[k] >= lo && d[k] <= hi;
     }
 
-    function hasValidFinancialFields(data) {
-      return (!('amountCents' in data) || data.amountCents is int)
-        && (!('scope' in data) || data.scope in ['personal', 'shared'])
-        && (!('memberId' in data) || data.memberId == null || data.memberId in get(householdPath(data.householdId)).data.memberIds);
+    function optInt(d, k, lo, hi) {
+      return d.get(k, null) == null || (d[k] is int && d[k] >= lo && d[k] <= hi);
+    }
+
+    function reqText(d, k, max) {
+      return d.get(k, null) is string && d[k].size() > 0 && d[k].size() <= max;
+    }
+
+    function optText(d, k, max) {
+      return d.get(k, null) == null || (d[k] is string && d[k].size() <= max);
+    }
+
+    function reqIn(d, k, list) {
+      return d.get(k, null) in list;
+    }
+
+    function optIn(d, k, list) {
+      return d.get(k, null) == null || d[k] in list;
+    }
+
+    function reqBool(d, k) {
+      return d.get(k, null) is bool;
+    }
+
+    function optBool(d, k) {
+      return d.get(k, null) == null || d[k] is bool;
+    }
+
+    function reqTimestamp(d, k) {
+      return d.get(k, null) is timestamp;
+    }
+
+    function optTimestamp(d, k) {
+      return d.get(k, null) == null || d[k] is timestamp;
+    }
+
+    // memberId : absent / null, ou un membre du foyer.
+    function optMember(hid, d) {
+      return d.get('memberId', null) == null || d.memberId in get(householdPath(hid)).data.memberIds;
+    }
+
+    // Champs techniques posés à la création / à la mise à jour : auteur et dates vérifiés par le serveur.
+    function createStamp(hid, d) {
+      return d.householdId == hid
+        && d.createdBy == uid()
+        && d.updatedBy == uid()
+        && d.createdAt == request.time
+        && d.updatedAt == request.time;
+    }
+
+    function updateStamp(hid, d) {
+      return d.householdId == hid
+        && d.createdBy == resource.data.createdBy
+        && d.createdAt == resource.data.createdAt
+        && d.updatedBy == uid()
+        && d.updatedAt == request.time;
+    }
+
+    // Les tickets et documents d'un espace partagé / privé ne sont référencés que depuis leur dossier.
+    function sharedFile(hid, folder, d, k) {
+      return d.get(k, null) == null || (d[k] is string && d[k].size() <= 300
+        && (d[k].matches('households/' + hid + '/' + folder + '/[^/]+')
+            // Donnée qu'on vient de partager : son fichier est encore dans l'espace privé de l'auteur, le serveur le déplace.
+            || d[k].matches('households/' + hid + '/private/' + uid() + '/' + folder + '/[^/]+')));
+    }
+
+    function privateFile(hid, owner, folder, d, k) {
+      return d.get(k, null) == null || (d[k] is string && d[k].size() <= 300
+        && (d[k].matches('households/' + hid + '/private/' + owner + '/' + folder + '/[^/]+')
+            // Juste après une privatisation, le ticket est encore dans le dossier partagé : le serveur le déplace.
+            || d[k].matches('households/' + hid + '/' + folder + '/[^/]+')));
+    }
+
+    function baseKeys() {
+      return ['householdId', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'];
+    }
+
+    // owner : null pour la collection du foyer (partagé), l'uid du propriétaire pour un espace privé.
+    function expenseShape(hid, owner, d) {
+      return d.keys().hasOnly(baseKeys().concat(['amountCents', 'date', 'categoryId', 'merchant', 'paymentMethod', 'memberId', 'scope', 'kind', 'note', 'receiptPath', 'recurrenceId', 'source', 'business', 'categoryPending', 'autoCopy', 'recurringDay']))
+        && d.keys().hasAll(['amountCents', 'date', 'categoryId', 'paymentMethod', 'scope', 'kind'])
+        && reqInt(d, 'amountCents', 1, 100000000000)
+        && reqTimestamp(d, 'date')
+        && reqText(d, 'categoryId', 128)
+        && optText(d, 'merchant', 120)
+        && optText(d, 'note', 280)
+        && optText(d, 'recurrenceId', 128)
+        && reqIn(d, 'paymentMethod', ['card', 'transfer', 'cash', 'check', 'direct_debit', 'other'])
+        && reqIn(d, 'kind', ['one_off', 'recurring', 'exceptional'])
+        && optIn(d, 'source', ['import'])
+        && optBool(d, 'categoryPending')
+        && optBool(d, 'autoCopy')
+        && optInt(d, 'recurringDay', 1, 31)
+        && (owner == null
+          // Partagé : jamais de frais d'entreprise (ils vivent dans l'espace personnel).
+          ? d.scope == 'shared' && optMember(hid, d) && d.get('business', null) == null && sharedFile(hid, 'receipts', d, 'receiptPath')
+          : d.scope == 'personal' && d.memberId == owner && optIn(d, 'business', ['subscription', 'other']) && privateFile(hid, owner, 'receipts', d, 'receiptPath'));
+    }
+
+    function incomeShape(hid, owner, d) {
+      return d.keys().hasOnly(baseKeys().concat(['amountCents', 'date', 'type', 'label', 'memberId', 'scope', 'frequency', 'note', 'recurrenceId']))
+        && d.keys().hasAll(['amountCents', 'date', 'type', 'scope', 'frequency'])
+        && reqInt(d, 'amountCents', 1, 100000000000)
+        && reqTimestamp(d, 'date')
+        && reqIn(d, 'type', ['salary', 'bonus', 'overtime', 'benefits', 'rental', 'secondary', 'reimbursement', 'contribution', 'other'])
+        && reqIn(d, 'frequency', ['monthly', 'yearly', 'one_off'])
+        && optText(d, 'label', 120)
+        && optText(d, 'note', 280)
+        && optText(d, 'recurrenceId', 128)
+        && (owner == null
+          ? d.scope == 'shared' && optMember(hid, d)
+          : d.scope == 'personal' && d.memberId == owner);
+    }
+
+    function savingsGoalShape(hid, owner, d) {
+      return d.keys().hasOnly(baseKeys().concat(['name', 'icon', 'color', 'targetCents', 'currentCents', 'targetDate', 'plannedMonthlyCents', 'archived', 'scope', 'memberId']))
+        && d.keys().hasAll(['name', 'icon', 'color', 'targetCents', 'currentCents', 'plannedMonthlyCents', 'archived'])
+        && reqText(d, 'name', 80)
+        && reqText(d, 'icon', 40)
+        && reqText(d, 'color', 40)
+        && reqInt(d, 'targetCents', 0, 100000000000)
+        && reqInt(d, 'currentCents', 0, 100000000000)
+        && reqInt(d, 'plannedMonthlyCents', 0, 100000000000)
+        && optTimestamp(d, 'targetDate')
+        && reqBool(d, 'archived')
+        && (owner == null
+          ? optIn(d, 'scope', ['shared']) && optMember(hid, d)
+          : d.get('scope', null) == 'personal' && d.get('memberId', null) == owner);
+    }
+
+    function documentShape(hid, owner, d) {
+      return d.keys().hasOnly(baseKeys().concat(['name', 'kind', 'storagePath', 'mimeType', 'sizeBytes']))
+        && d.keys().hasAll(['name', 'kind', 'storagePath', 'mimeType', 'sizeBytes'])
+        && reqText(d, 'name', 120)
+        && reqIn(d, 'kind', ['receipt', 'invoice', 'statement', 'contract', 'other'])
+        && reqText(d, 'mimeType', 100)
+        && reqInt(d, 'sizeBytes', 0, 15728640)
+        && (owner == null ? sharedFile(hid, 'documents', d, 'storagePath') : privateFile(hid, owner, 'documents', d, 'storagePath'))
+        && d.storagePath is string;
+    }
+
+    function categoryShape(d) {
+      return d.keys().hasOnly(baseKeys().concat(['name', 'kind', 'parentId', 'icon', 'color', 'order', 'archived']))
+        && d.keys().hasAll(['name', 'kind', 'parentId', 'icon', 'color', 'order', 'archived'])
+        && reqText(d, 'name', 60)
+        && reqIn(d, 'kind', ['expense', 'income'])
+        && optText(d, 'parentId', 128)
+        && reqText(d, 'icon', 40)
+        && reqText(d, 'color', 40)
+        && reqInt(d, 'order', -1000, 100000)
+        && reqBool(d, 'archived');
+    }
+
+    function debtShape(d) {
+      return d.keys().hasOnly(baseKeys().concat(['type', 'name', 'lender', 'contractNumber', 'principalCents', 'outstandingCents', 'annualRate', 'startDate', 'termMonths', 'monthlyPaymentCents', 'insuranceCents', 'feesCents', 'archived', 'skippedMonths']))
+        && d.keys().hasAll(['type', 'name', 'principalCents', 'outstandingCents', 'startDate', 'monthlyPaymentCents', 'insuranceCents', 'feesCents', 'archived'])
+        && reqIn(d, 'type', ['mortgage', 'works', 'consumer', 'car', 'personal', 'other'])
+        && reqText(d, 'name', 80)
+        && optText(d, 'lender', 80)
+        && optText(d, 'contractNumber', 60)
+        && reqInt(d, 'principalCents', 0, 100000000000)
+        && reqInt(d, 'outstandingCents', 0, 100000000000)
+        && (d.get('annualRate', null) == null || (d.annualRate is number && d.annualRate >= 0 && d.annualRate <= 100))
+        && reqTimestamp(d, 'startDate')
+        && optInt(d, 'termMonths', 0, 1200)
+        && reqInt(d, 'monthlyPaymentCents', 0, 100000000000)
+        && reqInt(d, 'insuranceCents', 0, 100000000000)
+        && reqInt(d, 'feesCents', 0, 100000000000)
+        && reqBool(d, 'archived')
+        && (d.get('skippedMonths', null) == null || (d.skippedMonths is list && d.skippedMonths.size() <= 600));
+    }
+
+    function assetShape(d) {
+      return d.keys().hasOnly(baseKeys().concat(['name', 'type', 'valueCents', 'valuedAt', 'history', 'archived']))
+        && d.keys().hasAll(['name', 'type', 'valueCents', 'valuedAt', 'history', 'archived'])
+        && reqText(d, 'name', 80)
+        && reqIn(d, 'type', ['account', 'savings', 'investment', 'real_estate', 'vehicle', 'other'])
+        && reqInt(d, 'valueCents', -100000000000, 100000000000)
+        && reqTimestamp(d, 'valuedAt')
+        && d.history is list && d.history.size() <= 1000
+        && reqBool(d, 'archived');
+    }
+
+    // Réglages du foyer : un document par identifiant connu, schéma propre à chacun.
+    function householdSettingShape(hid, id, d) {
+      return (id == 'budgetSplit' && d.keys().hasOnly(baseKeys().concat(['plans'])) && d.get('plans', null) is map && d.plans.size() <= 20)
+        || (id == 'budgetGlobal' && d.keys().hasOnly(baseKeys().concat(['totalCents'])) && optInt(d, 'totalCents', 1, 100000000000))
+        || (id == 'recurringCopies' && d.keys().hasOnly(baseKeys().concat(['skipped'])) && d.get('skipped', null) is list && d.skipped.size() <= 5000)
+        || (id == 'alerts'
+            && d.keys().hasOnly(baseKeys().concat(['budget', 'overspend', 'subscription', 'savingsRate']))
+            && d.get('budget', {}) is map && d.get('overspend', {}) is map && d.get('subscription', {}) is map && d.get('savingsRate', {}) is map)
+        // Préférences d'affichage : propres à chaque personne (l'identifiant porte son uid).
+        || (id == 'prefs-' + uid() && d.keys().hasOnly(baseKeys().concat(['expenses', 'savings'])) && optIn(d, 'expenses', ['common', 'personal']) && optIn(d, 'savings', ['common', 'personal']));
+    }
+
+    // Mémoire des imports de relevé (catégories choisies, frais d'entreprise, versements) : privée à chaque personne.
+    function privateSettingShape(id, d) {
+      return id == 'categoryRules'
+        && d.keys().hasOnly(baseKeys().concat(['rules', 'business', 'contributions']))
+        && d.get('rules', {}) is map && d.get('business', {}) is map && d.get('contributions', {}) is map
+        && d.get('rules', {}).size() <= 2500 && d.get('business', {}).size() <= 2500 && d.get('contributions', {}).size() <= 2500;
     }
 
     // ------------------------------------------------------------------ users
@@ -263,75 +466,154 @@ service cloud.firestore {
           || (memberId == uid() && get(householdPath(hid)).data.ownerId != uid())
         );
 
-        // ------------------------------------------- dépenses privées d'un membre
-        // Visibles et modifiables par ce membre seulement : aucun autre membre du
-        // foyer ne peut les lire (ni la fonction de liste, ni le journal : elles n'y figurent pas).
+        // ------------------------------------------------ espace privé d'un membre
+        // Tout ce qui est personnel (dépenses, revenus, épargne, documents, mémoire des
+        // imports) : visible et modifiable par ce membre seulement. Ni les autres membres,
+        // ni un lecteur, ni le journal du foyer n'y ont accès.
+        function isOwner() {
+          return signedIn() && uid() == memberId && isMember(hid);
+        }
+
+        function ownerCanWrite() {
+          return isOwner() && canWrite(hid);
+        }
+
         match /privateExpenses/{docId} {
-          function isOwner() {
-            return signedIn() && uid() == memberId && isMember(hid);
-          }
-
           allow read: if isOwner();
+          allow create: if ownerCanWrite() && createStamp(hid, incoming()) && expenseShape(hid, memberId, incoming());
+          allow update: if ownerCanWrite() && updateStamp(hid, incoming()) && expenseShape(hid, memberId, incoming());
+          allow delete: if ownerCanWrite();
+        }
 
-          allow create: if isOwner()
-            && canWrite(hid)
-            && incoming().householdId == hid
-            && incoming().createdBy == uid()
-            && incoming().updatedBy == uid()
-            && incoming().memberId == uid()
-            && incoming().createdAt == request.time
-            && incoming().updatedAt == request.time
-            && hasValidFinancialFields(incoming());
+        match /privateIncomes/{docId} {
+          allow read: if isOwner();
+          allow create: if ownerCanWrite() && createStamp(hid, incoming()) && incomeShape(hid, memberId, incoming());
+          allow update: if ownerCanWrite() && updateStamp(hid, incoming()) && incomeShape(hid, memberId, incoming());
+          allow delete: if ownerCanWrite();
+        }
 
-          allow update: if isOwner()
-            && canWrite(hid)
-            && !changedKeys().hasAny(['householdId', 'createdBy', 'createdAt'])
-            && incoming().memberId == uid()
-            && incoming().updatedBy == uid()
-            && incoming().updatedAt == request.time
-            && hasValidFinancialFields(incoming());
+        match /privateSavingsGoals/{docId} {
+          allow read: if isOwner();
+          allow create: if ownerCanWrite() && createStamp(hid, incoming()) && savingsGoalShape(hid, memberId, incoming());
+          allow update: if ownerCanWrite() && updateStamp(hid, incoming()) && savingsGoalShape(hid, memberId, incoming());
+          allow delete: if ownerCanWrite();
+        }
 
-          allow delete: if isOwner() && canWrite(hid);
+        match /privateDocuments/{docId} {
+          allow read: if isOwner();
+          allow create: if ownerCanWrite() && createStamp(hid, incoming()) && documentShape(hid, memberId, incoming());
+          allow update: if ownerCanWrite() && updateStamp(hid, incoming()) && documentShape(hid, memberId, incoming());
+          allow delete: if ownerCanWrite();
+        }
+
+        match /privateSettings/{docId} {
+          allow read: if isOwner();
+          allow create: if ownerCanWrite() && createStamp(hid, incoming()) && privateSettingShape(docId, incoming());
+          allow update: if ownerCanWrite() && updateStamp(hid, incoming()) && privateSettingShape(docId, incoming());
+          allow delete: if false;
+        }
+
+        // Rapports de migration et archives écrits par le serveur : leur propriétaire les lit, personne ne les écrit.
+        match /privacyReports/{docId} {
+          allow read: if isOwner();
+          allow write: if false;
+        }
+
+        match /privateArchive/{docId} {
+          allow read: if isOwner();
+          allow write: if false;
         }
       }
 
       // ----------------------------------------------------------- auditLog
-      // Journal des modifications : ajout uniquement, jamais modifié ni supprimé.
+      // Journal des modifications du foyer : lisible par les membres, écrit UNIQUEMENT par
+      // le serveur (Cloud Functions). Aucune création, modification ni suppression depuis un client.
       match /auditLog/{entryId} {
         allow read: if isMember(hid);
-        allow create: if canWrite(hid)
-          && incoming().keys().hasOnly(['householdId', 'entityType', 'entityId', 'action', 'before', 'after', 'changedFields', 'by', 'at'])
-          && incoming().householdId == hid
-          && incoming().by == uid()
-          && incoming().at == request.time
-          && incoming().action in ['create', 'update', 'delete']
-          && isText(incoming().entityType, 40)
-          && isText(incoming().entityId, 128);
-        allow update, delete: if false;
+        allow write: if false;
       }
 
-      // ------------------------------------------------- données financières
-      match /{collection}/{docId} {
-        allow read: if isFinancialCollection(collection) && isMember(hid);
-
-        allow create: if isFinancialCollection(collection)
-          && canWrite(hid)
-          && incoming().householdId == hid
-          && incoming().createdBy == uid()
-          && incoming().updatedBy == uid()
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-          && hasValidFinancialFields(incoming());
-
-        allow update: if isFinancialCollection(collection)
-          && canWrite(hid)
-          && !changedKeys().hasAny(['householdId', 'createdBy', 'createdAt'])
-          && incoming().updatedBy == uid()
-          && incoming().updatedAt == request.time
-          && hasValidFinancialFields(incoming());
-
-        allow delete: if isFinancialCollection(collection) && canWrite(hid);
+      // ------------------------------------------------- données partagées du foyer
+      // Seul ce qui est explicitement partagé (scope == 'shared') est ici : le personnel est dans l'espace privé du membre.
+      match /expenses/{docId} {
+        allow read: if isMember(hid);
+        allow create: if canWrite(hid) && createStamp(hid, incoming()) && expenseShape(hid, null, incoming());
+        allow update: if canWrite(hid) && updateStamp(hid, incoming()) && expenseShape(hid, null, incoming());
+        allow delete: if canWrite(hid);
       }
+
+      match /incomes/{docId} {
+        allow read: if isMember(hid);
+        allow create: if canWrite(hid) && createStamp(hid, incoming()) && incomeShape(hid, null, incoming());
+        allow update: if canWrite(hid) && updateStamp(hid, incoming()) && incomeShape(hid, null, incoming());
+        allow delete: if canWrite(hid);
+      }
+
+      match /savingsGoals/{docId} {
+        allow read: if isMember(hid);
+        allow create: if canWrite(hid) && createStamp(hid, incoming()) && savingsGoalShape(hid, null, incoming());
+        allow update: if canWrite(hid) && updateStamp(hid, incoming()) && savingsGoalShape(hid, null, incoming());
+        allow delete: if canWrite(hid);
+      }
+
+      match /documents/{docId} {
+        allow read: if isMember(hid);
+        allow create: if canWrite(hid) && createStamp(hid, incoming()) && documentShape(hid, null, incoming());
+        allow update: if canWrite(hid) && updateStamp(hid, incoming()) && documentShape(hid, null, incoming());
+        allow delete: if canWrite(hid);
+      }
+
+      match /categories/{docId} {
+        allow read: if isMember(hid);
+        allow create: if canWrite(hid) && createStamp(hid, incoming()) && categoryShape(incoming());
+        allow update: if canWrite(hid) && updateStamp(hid, incoming()) && categoryShape(incoming());
+        allow delete: if canWrite(hid);
+      }
+
+      match /debts/{docId} {
+        allow read: if isMember(hid);
+        allow create: if canWrite(hid) && createStamp(hid, incoming()) && debtShape(incoming());
+        allow update: if canWrite(hid) && updateStamp(hid, incoming()) && debtShape(incoming());
+        allow delete: if canWrite(hid);
+      }
+
+      match /assets/{docId} {
+        allow read: if isMember(hid);
+        allow create: if canWrite(hid) && createStamp(hid, incoming()) && assetShape(incoming());
+        allow update: if canWrite(hid) && updateStamp(hid, incoming()) && assetShape(incoming());
+        allow delete: if canWrite(hid);
+      }
+
+      // Abonnements : fonction retirée. Données conservées : lecture, suppression, et mémorisation des mois ignorés.
+      match /subscriptions/{docId} {
+        allow read: if isMember(hid);
+        allow create: if false;
+        allow update: if canWrite(hid) && updateStamp(hid, incoming())
+          && changedKeys().hasOnly(['skippedMonths', 'updatedAt', 'updatedBy'])
+          && incoming().get('skippedMonths', []) is list && incoming().get('skippedMonths', []).size() <= 600;
+        allow delete: if canWrite(hid);
+      }
+
+      // Réglages du foyer : identifiants connus seulement ; les préférences d'affichage sont celles de leur titulaire.
+      match /settings/{docId} {
+        allow read: if isMember(hid) && (!docId.matches('prefs-.*') || docId == 'prefs-' + uid());
+        allow create: if canWrite(hid) && createStamp(hid, incoming()) && householdSettingShape(hid, docId, incoming());
+        allow update: if canWrite(hid) && updateStamp(hid, incoming()) && householdSettingShape(hid, docId, incoming());
+        allow delete: if false;
+      }
+
+      // Alertes déjà notifiées et bilans mensuels : produits par les Cloud Functions, lus par les membres.
+      match /alerts/{docId} {
+        allow read: if isMember(hid);
+        allow write: if false;
+      }
+
+      match /reports/{docId} {
+        allow read: if isMember(hid);
+        allow write: if false;
+      }
+
+      // Tout le reste (revenus fixes supprimés, budgets, objectifs, tickets…) : interdit.
     }
   }
 }

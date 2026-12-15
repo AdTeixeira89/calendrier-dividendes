@@ -5,11 +5,14 @@ import { getFirestore, Timestamp } from 'firebase-admin/firestore'
 import { HttpsError, onCall } from 'firebase-functions/v2/https'
 import { defineSecret } from 'firebase-functions/params'
 import { onSchedule } from 'firebase-functions/v2/scheduler'
+import { onDocumentWrittenWithAuthContext } from 'firebase-functions/v2/firestore'
 import { setGlobalOptions } from 'firebase-functions/v2'
 import { logger } from 'firebase-functions'
 import webpush from 'web-push'
 import { ClaudeProvider, InvalidAIResponseError, type StructuredAnswer } from './aiProvider.js'
 import { deleteAccountData } from './accountDeletion.js'
+import { handleAuditEvent } from './audit.js'
+import { migrateHousehold } from './privacyMigration.js'
 import { notifyNewAlerts, sendToSubscriptions, type PushSender } from './alertsJob.js'
 import { computeHouseholdFacts, type HouseholdFacts } from './context.js'
 import { VAPID_PUBLIC_KEY } from './shared/push.js'
@@ -193,5 +196,47 @@ export const deleteAccount = onCall(async (request) => {
   } catch (err) {
     logger.error('Échec de la suppression du compte', err)
     throw new HttpsError('internal', 'La suppression a échoué. Vos données sont intactes ou partiellement effacées : réessayez.')
+  }
+})
+
+/**
+ * Journal d'audit du foyer : écrit ici, côté serveur, et nulle part ailleurs (les règles Firestore
+ * interdisent toute écriture client). Une donnée « privatisée » n'y laisse qu'une mention sans détail.
+ */
+export const auditHousehold = onDocumentWrittenWithAuthContext('households/{householdId}/{collection}/{docId}', async (event) => {
+  const { householdId, collection, docId } = event.params
+  try {
+    await handleAuditEvent(getFirestore(), getStorage().bucket(), {
+      id: event.id,
+      householdId,
+      collection,
+      docId,
+      before: (event.data?.before.data() as Record<string, unknown> | undefined) ?? null,
+      after: (event.data?.after.data() as Record<string, unknown> | undefined) ?? null,
+      authType: event.authType,
+      authId: event.authId,
+    })
+  } catch (err) {
+    logger.error(`Journal d'audit : échec pour ${householdId}/${collection}/${docId}`, err)
+    throw err
+  }
+})
+
+/**
+ * Migration « confidentialité » : déplace le personnel du foyer dans l'espace privé de son propriétaire.
+ * Appelable par tout membre, idempotente ; renvoie à l'appelant le rapport de ce qui le concerne.
+ */
+export const migratePrivacy = onCall({ timeoutSeconds: 300, memory: '512MiB' }, async (request) => {
+  const uid = request.auth?.uid
+  if (!uid) throw new HttpsError('unauthenticated', 'Connexion requise.')
+  const householdId = request.data?.householdId
+  if (typeof householdId !== 'string' || !householdId) throw new HttpsError('invalid-argument', 'householdId requis.')
+  await assertMember(householdId, uid)
+  try {
+    const outcome = await migrateHousehold(getFirestore(), getStorage().bucket(), householdId)
+    return { status: outcome.status, report: outcome.report?.members[uid] ?? null }
+  } catch (err) {
+    logger.error(`Migration confidentialité échouée pour ${householdId}`, err)
+    throw new HttpsError('internal', 'La mise à niveau de la confidentialité a échoué : elle sera retentée à la prochaine ouverture.')
   }
 })

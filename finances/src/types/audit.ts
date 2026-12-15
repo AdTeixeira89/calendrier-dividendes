@@ -1,6 +1,7 @@
 import type { Timestamp } from 'firebase/firestore'
 
-export type AuditAction = 'create' | 'update' | 'delete'
+/** `privatize` : donnée passée du partagé au privé — le journal n'en garde aucun détail. */
+export type AuditAction = 'create' | 'update' | 'delete' | 'privatize'
 
 /** households/{householdId}/auditLog/{entryId} — journal des modifications (immuable). */
 export interface AuditEntry {

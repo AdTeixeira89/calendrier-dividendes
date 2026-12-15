@@ -6,6 +6,7 @@ import { useHousehold } from '@/hooks/useHousehold'
 import { createDocument } from '@/services/documentService'
 import { uploadHouseholdFile } from '@/services/storageService'
 import { DOCUMENT_KIND_LABELS, type DocumentKind } from '@/types/document'
+import { ToggleRow } from './ToggleRow'
 import { toUserMessage } from '@/utils/firebaseErrors'
 
 const KINDS: DocumentKind[] = ['invoice', 'statement', 'contract', 'receipt', 'other']
@@ -17,6 +18,8 @@ export function ImportDocumentSheet({ open, onClose }: { open: boolean; onClose:
   const [file, setFile] = useState<File | null>(null)
   const [name, setName] = useState('')
   const [kind, setKind] = useState<DocumentKind>('invoice')
+  // Privé par défaut : seul son propriétaire le voit, tant qu'il ne le partage pas.
+  const [shared, setShared] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -24,6 +27,7 @@ export function ImportDocumentSheet({ open, onClose }: { open: boolean; onClose:
     setFile(null)
     setName('')
     setKind('invoice')
+    setShared(false)
     setError(null)
   }
 
@@ -34,8 +38,8 @@ export function ImportDocumentSheet({ open, onClose }: { open: boolean; onClose:
     setError(null)
     setLoading(true)
     try {
-      const storagePath = await uploadHouseholdFile(household.id, 'documents', file)
-      await createDocument(household.id, { name: name.trim(), kind, storagePath, mimeType: file.type, sizeBytes: file.size }, user)
+      const storagePath = await uploadHouseholdFile(household.id, 'documents', file, shared ? undefined : user.uid)
+      await createDocument(household.id, { name: name.trim(), kind, storagePath, mimeType: file.type, sizeBytes: file.size }, user, !shared)
       reset()
       onClose()
     } catch (err) {
@@ -80,6 +84,12 @@ export function ImportDocumentSheet({ open, onClose }: { open: boolean; onClose:
             </option>
           ))}
         </Select>
+        <ToggleRow
+          label="Partager avec le foyer"
+          description={shared ? 'Tous les membres du foyer pourront ouvrir ce document.' : 'Privé : seul vous le voyez.'}
+          checked={shared}
+          onChange={setShared}
+        />
         <Button type="submit" size="lg" block loading={loading} icon={<Upload size={18} />}>
           Importer
         </Button>
