@@ -5,9 +5,10 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { AlertsCard } from '@/components/finance/AlertsCard'
 import { IncomeExpenseLineChart } from '@/components/finance/IncomeExpenseLineChart'
 import { PeriodFilter } from '@/components/finance/PeriodFilter'
-import { Card, StatCard } from '@/components/ui'
+import { Card, Notice, StatCard } from '@/components/ui'
 import { useAuth, useCurrentUser } from '@/hooks/useAuth'
 import { useCommonBudget } from '@/hooks/useCommonBudget'
+import { usePendingExpenses } from '@/hooks/usePendingExpenses'
 import { useHomePrefs } from '@/hooks/useHomePrefs'
 import { useSavingsGoals } from '@/hooks/useSavingsGoals'
 import { useFinancialAlerts } from '@/hooks/useFinancialAlerts'
@@ -22,7 +23,7 @@ import { commonExpenses, inSpace } from '@/utils/spaces'
 import { greeting } from '@/utils/dates'
 import { currentBudgetMonthKey } from '@/utils/budgetMonth'
 import { currentMonthKey, formatMonthKey, previousMonthKey } from '@/utils/month'
-import { percentChange } from '@/utils/money'
+import { formatCents, percentChange } from '@/utils/money'
 import { summarizeMonth } from '@/utils/monthlyStats'
 import { TREND_PERIODS, type TrendPeriod } from '@/utils/trendPeriod'
 import styles from './HomePage.module.css'
@@ -47,6 +48,7 @@ export function HomePage() {
   const prevIncomes = useMonthlyIncomes(household.id, prevMonth)
   const savingsGoals = useSavingsGoals(household.id)
   const commonBudget = useCommonBudget(expenseMonth)
+  const toClassify = usePendingExpenses(household.id)
   const hasBudget = Boolean(commonBudget && commonBudget.split.budgetCents > 0)
   const alerts = useFinancialAlerts(household.id)
   const [period, setPeriod] = useState<TrendPeriod>('6m')
@@ -70,6 +72,14 @@ export function HomePage() {
   return (
     <div className="stack animate-in">
       <PageHeader title={`${greeting()}${profile ? `, ${profile.displayName}` : ''}`} subtitle={`${household.name} · situation de ${formatMonthKey(month)}`} />
+
+      {toClassify && toClassify.length > 0 && (
+        <Link to="/a-classer" style={{ textDecoration: 'none' }}>
+          <Notice tone="warning">
+            <strong>{toClassify.length} opération{toClassify.length > 1 ? 's' : ''} à classer</strong> ({formatCents(toClassify.reduce((t, e) => t + e.amountCents, 0))}) : touchez pour les classer.
+          </Notice>
+        </Link>
+      )}
 
       <section aria-label="Situation du mois" className={styles.stats}>
         <StatCard

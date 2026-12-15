@@ -2,7 +2,10 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { CategoryBreakdownChart } from '@/components/finance/CategoryBreakdownChart'
 import { MonthNav } from '@/components/finance/MonthNav'
 import { TrendChart } from '@/components/finance/TrendChart'
-import { Card, StatCard } from '@/components/ui'
+import { Link } from 'react-router-dom'
+import { Card, Notice, StatCard } from '@/components/ui'
+import { formatCents } from '@/utils/money'
+import { unclassifiedShare } from '@/utils/unclassified'
 import { useCategories } from '@/hooks/useCategories'
 import { useHousehold } from '@/hooks/useHousehold'
 import { useMonthNav } from '@/hooks/useMonthNav'
@@ -45,6 +48,13 @@ export function AnalysePage() {
       </section>
 
       <Card title="Dépenses par catégorie">
+        {expenses && unclassifiedShare(expenses).count > 0 && (
+          <Link to="/a-classer" style={{ textDecoration: 'none' }}>
+            <Notice tone="warning">
+              {formatCents(unclassifiedShare(expenses).cents)} ({unclassifiedShare(expenses).percent} % des dépenses) restent à classer : cette répartition est incomplète tant que la file « À classer » n’est pas vide.
+            </Notice>
+          </Link>
+        )}
         {categories && expenses ? <CategoryBreakdownChart expenses={expenses} categories={categories} /> : null}
       </Card>
 

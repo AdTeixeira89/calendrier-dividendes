@@ -2,8 +2,9 @@ import { Timestamp } from 'firebase/firestore'
 import { describe, expect, it } from 'vitest'
 import type { Category } from '@/types'
 import type { StatementRow } from './bankStatement'
-import { buildHistoryIndex, cleanMerchant, classifyContribution, guessIncomeType, guessPaymentMethod, isInternalTransfer, merchantKey, rememberBusiness, rememberCategories, rememberContributions, suggestCategory } from './categorize'
+import { buildHistoryIndex, cleanMerchant, classifyContribution, guessIncomeType, guessPaymentMethod, isInternalTransfer, merchantKey, rememberBusiness, rememberContributions, suggestCategory } from './categorize'
 import { buildImportPreview } from './statementImport'
+import { rememberRule } from './unclassified'
 
 const stamp = Timestamp.now()
 const cat = (id: string, name: string): Category => ({ id, name, kind: 'expense', parentId: null, icon: 'x', color: 'coral', order: 0, archived: false, householdId: 'h', createdBy: 'u', createdAt: stamp, updatedBy: 'u', updatedAt: stamp })
@@ -47,9 +48,12 @@ describe('suggestCategory', () => {
     expect(suggestCategory('CARTE X9 CARREFOUR MARKET', history, categories)).toEqual({ categoryId: 'autres', source: 'history' })
   })
 
-  it('reconnaît le même commerçant à son premier mot, et ignore une catégorie archivée', () => {
+  it('ne généralise plus au premier mot : seul le même commerçant est reconnu, et une catégorie archivée est ignorée', () => {
     const history = buildHistoryIndex([{ merchant: 'Boulangerie Paul', categoryId: 'loisirs' }])
-    expect(suggestCategory('CARTE BOULANGERIE PAUL PARIS 12', history, categories).source).toBe('history')
+    expect(suggestCategory('CARTE BOULANGERIE PAUL 12', history, categories).source).toBe('history')
+    // même premier mot, autre commerçant : l'historique de « Boulangerie Paul » n'est pas étendu (au mieux une règle de commerçant courant)
+    expect(suggestCategory('CARTE BOULANGERIE DUPONT', history, categories).source).not.toBe('history')
+    expect(suggestCategory('CARTE LIBRAIRIE DUPONT', history, categories)).toEqual({ categoryId: null, source: 'none' })
     const archived = categories.map((c) => (c.id === 'loisirs' ? { ...c, archived: true } : c))
     expect(suggestCategory('CARTE BOULANGERIE PAUL', history, archived).categoryId).toBe('alimentation')
   })
@@ -108,17 +112,18 @@ describe('mémoire des catégories choisies à l’import', () => {
   const none = buildHistoryIndex([])
 
   it('propose d’office la catégorie déjà choisie pour ce commerçant, avant les règles et l’historique', () => {
-    const rules = rememberCategories([{ label: 'CARTE X1 03/10 CARREFOUR MARKET', categoryId: 'loisirs' }])
+    const { rules } = rememberRule({ rules: {}, exact: {} }, 'CARTE X1 03/10 CARREFOUR MARKET', 'loisirs', 'merchant')
     expect(suggestCategory('PAIEMENT CB CARREFOUR MARKET 21/11', none, categories, rules)).toEqual({ categoryId: 'loisirs', source: 'memory' })
     // sans mémoire, la règle des commerçants courants s'applique toujours
     expect(suggestCategory('PAIEMENT CB CARREFOUR MARKET 21/11', none, categories).categoryId).toBe('alimentation')
   })
 
-  it('retient le dernier choix, ignore les lignes sans catégorie, retrouve un commerçant au même premier mot', () => {
-    let rules = rememberCategories([{ label: 'CB BOULANGER PARIS', categoryId: 'loisirs' }, { label: 'CB INCONNU', categoryId: null }])
-    expect(Object.keys(rules)).toEqual(['BOULANGER PARIS'])
-    rules = rememberCategories([{ label: 'CB BOULANGER PARIS', categoryId: 'alimentation' }], rules)
-    expect(suggestCategory('CB BOULANGER LYON', none, categories, rules)).toEqual({ categoryId: 'alimentation', source: 'memory' })
+  it('retient le dernier choix pour ce commerçant, sans rien deviner pour un autre', () => {
+    let memory = rememberRule({ rules: {}, exact: {} }, 'CB BOULANGER PARIS', 'loisirs', 'merchant')
+    expect(Object.keys(memory.rules)).toEqual(['BOULANGER PARIS'])
+    memory = rememberRule(memory, 'CB BOULANGER PARIS', 'alimentation', 'merchant')
+    expect(suggestCategory('CB BOULANGER PARIS', none, categories, memory.rules)).toEqual({ categoryId: 'alimentation', source: 'memory' })
+    expect(suggestCategory('CB BOULANGER LYON', none, categories, memory.rules).source).toBe('none')
   })
 
   it('ne retient pas une catégorie archivée ou disparue', () => {
@@ -132,8 +137,9 @@ describe('mémoire des catégories choisies à l’import', () => {
   })
 
   it('borne la taille de la mémoire en oubliant les plus anciennes', () => {
-    const many = Array.from({ length: 2100 }, (_, i) => ({ label: `MAGASIN${String.fromCharCode(65 + (i % 26))}${String.fromCharCode(65 + (Math.floor(i / 26) % 26))}${String.fromCharCode(65 + Math.floor(i / 676))} BIO`, categoryId: 'loisirs' }))
-    expect(Object.keys(rememberCategories(many)).length).toBeLessThanOrEqual(2000)
+    let memory = { rules: {}, exact: {} }
+    for (let i = 0; i < 2100; i++) memory = rememberRule(memory, `MAGASIN${String.fromCharCode(65 + (i % 26))}${String.fromCharCode(65 + (Math.floor(i / 26) % 26))}${String.fromCharCode(65 + Math.floor(i / 676))} BIO`, 'loisirs', 'merchant')
+    expect(Object.keys(memory.rules).length).toBeLessThanOrEqual(2000)
   })
 })
 

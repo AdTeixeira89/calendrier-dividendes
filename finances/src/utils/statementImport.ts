@@ -17,6 +17,8 @@ export interface PreviewRow {
   kind: 'expense' | 'income'
   categoryId: string | null
   suggestion: Suggestion
+  /** La catégorie a été choisie par l'utilisateur dans l'aperçu : seule une catégorie confirmée est retenue pour les relevés suivants. */
+  categoryConfirmed: boolean
   incomeType: IncomeType
   incomeMonthly: boolean
   /** Frais d'entreprise (mémorisé pour ce commerçant, ou coché à la main) ; ne s'applique qu'à un espace personnel. */
@@ -64,7 +66,7 @@ function matcher(existing: { amountCents: number; date: Date }[]) {
 
 export function buildImportPreview(
   rows: StatementRow[],
-  context: { categories: Category[]; expenses: Pick<Expense, 'id' | 'amountCents' | 'date' | 'merchant' | 'categoryId' | 'categoryPending'>[]; incomes: Pick<Income, 'id' | 'amountCents' | 'date'>[] & Partial<Pick<Income, 'type'>>[]; rules?: CategoryRules; business?: BusinessRules; contributions?: ContributionRules; members?: { uid: string; displayName: string }[]; plannedCommon?: Record<string, number> },
+  context: { categories: Category[]; expenses: Pick<Expense, 'id' | 'amountCents' | 'date' | 'merchant' | 'categoryId' | 'categoryPending'>[]; incomes: Pick<Income, 'id' | 'amountCents' | 'date'>[] & Partial<Pick<Income, 'type'>>[]; rules?: CategoryRules; exact?: CategoryRules; business?: BusinessRules; contributions?: ContributionRules; members?: { uid: string; displayName: string }[]; plannedCommon?: Record<string, number> },
 ): PreviewRow[] {
   const history = buildHistoryIndex(context.expenses)
   const knownIds = new Set([...context.expenses.map((e) => e.id), ...context.incomes.map((i) => i.id)])
@@ -81,7 +83,7 @@ export function buildImportPreview(
     occurrences.set(base, n + 1)
     const id = `imp_${hashText(`${base}|${n}`)}`
 
-    const suggestion = kind === 'expense' ? suggestCategory(row.label, history, context.categories, context.rules) : { categoryId: null, source: 'none' as const }
+    const suggestion = kind === 'expense' ? suggestCategory(row.label, history, context.categories, context.rules, context.exact) : { categoryId: null, source: 'none' as const }
     const income = guessIncomeType(row.label)
     const contribution = kind === 'income' ? classifyContribution(row.label, amountCents, members, context.plannedCommon ?? {}, context.contributions) : { confirmed: null, suggested: [] }
     let flag: PreviewFlag = null
@@ -100,6 +102,7 @@ export function buildImportPreview(
       kind,
       categoryId: suggestion.categoryId,
       suggestion: suggestion.source,
+      categoryConfirmed: false,
       incomeType: income.type,
       incomeMonthly: income.monthly,
       contributorId: contribution.confirmed,

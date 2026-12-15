@@ -48,6 +48,29 @@ export async function updateExpense(householdId: string, expense: Expense, chang
   return moveExpense(householdId, expense.id, { ...current, ...stored(changes) }, nextPrivate, actor)
 }
 
+/** Classe une opération « à classer » : catégorie choisie par l'utilisateur, plus en attente. */
+export function classifyExpense(householdId: string, expense: Expense, categoryId: string, actor: Actor): Promise<void> {
+  return updateExpense(householdId, expense, { categoryId, categoryPending: false }, actor)
+}
+
+/** « Personnel privé » : l'opération passe dans l'espace privé de celui qui la classe, hors du suivi du foyer. */
+export function keepPrivate(householdId: string, expense: Expense, actor: Actor): Promise<void> {
+  return updateExpense(householdId, expense, { scope: 'personal', memberId: actor.uid, business: null, categoryPending: false }, actor, true)
+}
+
+/** Opérations en attente de classement (partagées ou privées de l'utilisateur), les plus récentes en premier. */
+export function watchPendingExpenses(householdId: string, onChange: (expenses: Expense[]) => void, onError: (error: Error) => void): () => void {
+  return watchSharedAndPrivate<Expense>({
+    householdId,
+    shared: 'expenses',
+    private: 'privateExpenses',
+    sharedConstraints: [where('categoryPending', '==', true)],
+    compare: (a, b) => b.date.toMillis() - a.date.toMillis(),
+    onChange,
+    onError,
+  })
+}
+
 export async function deleteExpense(householdId: string, expense: Expense, actor: Actor): Promise<void> {
   // Une dépense reprise automatiquement qu'on supprime ne doit pas revenir à la prochaine ouverture.
   if (expense.autoCopy) await skipCopy(householdId, expense.id, actor)

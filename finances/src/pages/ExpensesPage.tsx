@@ -26,6 +26,7 @@ import { deleteExpense } from '@/services/expenseService'
 import { COMMON_SPACE, inSpace, type Space } from '@/utils/spaces'
 import { spendingPace } from '@/utils/spendingPace'
 import { sumCents } from '@/utils/monthlyStats'
+import { unclassifiedShare } from '@/utils/unclassified'
 
 /** Deux boutons côte à côte sur petit écran : le libellé passe à la ligne plutôt que de faire déborder la page. */
 const WRAP_LABEL = { whiteSpace: 'normal', lineHeight: 1.2, padding: '6px var(--space-2)' } as const
@@ -132,7 +133,7 @@ export function ExpensesPage() {
 
       <SegmentedControl label="Espace" value={space} onChange={setSpace} options={[{ value: COMMON_SPACE, label: 'Communes' }, { value: user.uid, label: `${spaceMember?.displayName ?? members.find((m) => m.uid === user.uid)?.displayName ?? 'Moi'} (privé)` }]} />
 
-      <StatCard label={spaceMember ? `Dépenses de ${spaceMember.displayName}` : 'Total des dépenses communes'} amount={total} tone="expense" icon={<Receipt size={16} />} higherIsBetter={false} />
+      <StatCard label={spaceMember ? `Dépenses de ${spaceMember.displayName}` : 'Total des dépenses communes'} amount={total} tone="expense" icon={<Receipt size={16} />} higherIsBetter={false} footnote={expenses && unclassifiedShare(expenses).count > 0 ? <Link to="/a-classer">dont {formatCents(unclassifiedShare(expenses).cents)} à classer ({unclassifiedShare(expenses).count})</Link> : undefined} />
 
       {business && business.count > 0 && (
         <StatCard

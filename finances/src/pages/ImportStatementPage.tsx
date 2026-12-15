@@ -22,7 +22,7 @@ import { COMMON_SPACE, type Space } from '@/utils/spaces'
 import { toUserMessage } from '@/utils/firebaseErrors'
 import { formatCents, parseAmountToCents } from '@/utils/money'
 import { currentMonthKey, monthKey, shiftMonth } from '@/utils/month'
-import { resolveCategoryId } from '@/utils/recurringExpenses'
+import { UNCLASSIFIED_ID } from '@/utils/unclassified'
 import { buildImportPreview, type PreviewRow } from '@/utils/statementImport'
 import styles from './ImportStatementPage.module.css'
 
@@ -42,9 +42,10 @@ export function ImportStatementPage() {
   const categories = useCategories(household.id, 'expense')
   const inputRef = useRef<HTMLInputElement>(null)
   const [parsed, setParsed] = useState<Parsed | null>(null)
-  const [overrides, setOverrides] = useState<Record<string, Partial<Pick<PreviewRow, 'include' | 'categoryId' | 'merchant' | 'date' | 'amountCents' | 'kind' | 'business' | 'contributorId'>>>>({})
+  const [overrides, setOverrides] = useState<Record<string, Partial<Pick<PreviewRow, 'include' | 'categoryId' | 'merchant' | 'date' | 'amountCents' | 'kind' | 'business' | 'contributorId' | 'categoryConfirmed'>>>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
   const [space, setSpace] = useState<Space>(COMMON_SPACE)
+  const [fileName, setFileName] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [importing, setImporting] = useState(false)
   const [result, setResult] = useState<ImportResult | null>(null)
@@ -61,7 +62,7 @@ export function ImportStatementPage() {
       if (!(parsed && categories && expenses && incomes && memory && split)) return null
       // Versement prévu de chaque membre au budget commun : aide à reconnaître les virements d'apport (ex. 1 500 €).
       const plannedCommon = Object.fromEntries(Object.entries(split.plans).map(([uid, plan]) => [uid, plan.commonCents]))
-      return buildImportPreview(parsed.rows, { categories, expenses, incomes, rules: memory.rules, business: memory.business, contributions: memory.contributions, members, plannedCommon })
+      return buildImportPreview(parsed.rows, { categories, expenses, incomes, rules: memory.rules, exact: memory.exact, business: memory.business, contributions: memory.contributions, members, plannedCommon })
     },
     [parsed, categories, expenses, incomes, memory, split, members],
   )
@@ -86,6 +87,7 @@ export function ImportStatementPage() {
     setResult(null)
     setOverrides({})
     setParsed(null)
+    setFileName(file.name.replace(/\.[^.]+$/, ''))
     if (file.size > MAX_BYTES) return setError('Fichier trop volumineux (5 Mo maximum).')
     try {
       const outcome = await readStatementFile(file)
@@ -97,7 +99,7 @@ export function ImportStatementPage() {
     }
   }
 
-  function setRow(id: string, changes: Partial<Pick<PreviewRow, 'include' | 'categoryId' | 'merchant' | 'date' | 'amountCents' | 'kind' | 'contributorId'>>) {
+  function setRow(id: string, changes: Partial<Pick<PreviewRow, 'include' | 'categoryId' | 'merchant' | 'date' | 'amountCents' | 'kind' | 'contributorId' | 'categoryConfirmed'>>) {
     setOverrides((o) => ({ ...o, [id]: { ...o[id], ...changes } }))
   }
 
@@ -122,14 +124,15 @@ export function ImportStatementPage() {
   const selectedExpenses = selected.filter((r) => r.kind === 'expense')
   const selectedIncomes = selected.filter((r) => r.kind === 'income')
   const toCheck = selectedExpenses.filter((r) => r.categoryId === null).length
-  const fallbackCategoryId = categories ? resolveCategoryId(null, categories) : null
+  // Un inconnu n'est jamais rangé dans une vraie catégorie sans confirmation : il va dans « À classer ».
+  const fallbackCategoryId = UNCLASSIFIED_ID
 
   async function onImport() {
-    if (selected.length === 0 || !fallbackCategoryId) return
+    if (selected.length === 0) return
     setImporting(true)
     setError(null)
     try {
-      setResult(await importStatement(household.id, selected, fallbackCategoryId, user, space, categories ?? [], members))
+      setResult(await importStatement(household.id, selected, fallbackCategoryId, user, space, categories ?? [], members, fileName ?? undefined))
     } catch (err) {
       setError(toUserMessage(err))
     } finally {
@@ -215,11 +218,11 @@ export function ImportStatementPage() {
               {rows.some((r) => r.flag) && <p className="subtle">Les opérations signalées sont décochées : cochez-les si vous voulez quand même les importer.</p>}
               {toCheck > 0 && (
                 <Notice tone="warning">
-                  {toCheck} dépense{toCheck > 1 ? 's' : ''} sans catégorie reconnue : choisissez-{toCheck > 1 ? 'les' : 'la'}, sinon {toCheck > 1 ? 'elles iront' : 'elle ira'} dans « Autres ».
+                  {toCheck} dépense{toCheck > 1 ? 's' : ''} sans catégorie reconnue : choisissez-{toCheck > 1 ? 'les' : 'la'} ici, ou {toCheck > 1 ? 'elles iront' : 'elle ira'} dans « À classer » pour que vous les classiez ensuite, en un toucher. Rien n’est rangé sans votre accord.
                 </Notice>
               )}
               <SegmentedControl label="Dépenses importées dans l'espace" value={space} onChange={setSpace} options={[{ value: COMMON_SPACE, label: 'Communes' }, { value: user.uid, label: `${members.find((m) => m.uid === user.uid)?.displayName ?? 'Moi'} (privé)` }]} />
-              <Button size="lg" block loading={importing} disabled={selected.length === 0 || !fallbackCategoryId || !canWrite} onClick={() => void onImport()}>
+              <Button size="lg" block loading={importing} disabled={selected.length === 0 || !canWrite} onClick={() => void onImport()}>
                 Importer {selected.length} opération{selected.length > 1 ? 's' : ''}
               </Button>
               <div className={styles.bar}>
@@ -342,10 +345,10 @@ export function ImportStatementPage() {
                         className={[styles.select, row.categoryId === null && styles.toCheck].filter(Boolean).join(' ')}
                         value={row.categoryId ?? ''}
                         aria-label={`Catégorie de ${row.merchant}`}
-                        onChange={(e) => setRow(row.id, { categoryId: e.target.value || null })}
+                        onChange={(e) => setRow(row.id, { categoryId: e.target.value || null, categoryConfirmed: Boolean(e.target.value) })}
                       >
                         <option value="" disabled={false}>
-                          À vérifier — « Autres » par défaut
+                          À classer plus tard
                         </option>
                         {groups.map((group) => (
                           <optgroup key={group.id} label={group.name}>

@@ -1,4 +1,5 @@
 import type { Category, Cents, Expense } from '@/types'
+import { UNCLASSIFIED_ID, UNCLASSIFIED_LABEL, isUnclassified } from './unclassified'
 
 export interface BreakdownSlice {
   /** Catégorie principale (les sous-catégories sont regroupées dans leur parent) ; null pour « Autres ». */
@@ -21,10 +22,15 @@ export interface Breakdown {
  * triés du plus gros au plus petit, et les plus petits postes regroupés en « Autres » au-delà de
  * `maxSlices`. Une dépense dont la catégorie a disparu est rangée en « Sans catégorie ».
  */
-export function categoryBreakdown(expenses: Pick<Expense, 'categoryId' | 'amountCents'>[], categories: Category[], maxSlices = 7): Breakdown {
+export function categoryBreakdown(expenses: Pick<Expense, 'categoryId' | 'amountCents' | 'categoryPending'>[], categories: Category[], maxSlices = 7): Breakdown {
   const byId = new Map(categories.map((c) => [c.id, c]))
   const totals = new Map<string, Cents>()
   for (const expense of expenses) {
+    // Une opération à classer (identifiant réservé, ou ancien import rangé en « Autres » avec le marqueur) a sa propre part.
+    if (isUnclassified(expense)) {
+      totals.set(UNCLASSIFIED_ID, (totals.get(UNCLASSIFIED_ID) ?? 0) + expense.amountCents)
+      continue
+    }
     const category = byId.get(expense.categoryId)
     const rootId = category ? (category.parentId && byId.has(category.parentId) ? category.parentId : category.id) : ''
     totals.set(rootId, (totals.get(rootId) ?? 0) + expense.amountCents)
@@ -34,6 +40,7 @@ export function categoryBreakdown(expenses: Pick<Expense, 'categoryId' | 'amount
   const percentOf = (cents: Cents) => (totalCents > 0 ? Math.round((cents / totalCents) * 1000) / 10 : 0)
   const all: BreakdownSlice[] = [...totals.entries()]
     .map(([id, amountCents]) => {
+      if (id === UNCLASSIFIED_ID) return { categoryId: null, name: UNCLASSIFIED_LABEL, color: 'warning', amountCents, percent: percentOf(amountCents) }
       const category = byId.get(id)
       return { categoryId: category ? id : null, name: category?.name ?? 'Sans catégorie', color: category?.color ?? 'accent', amountCents, percent: percentOf(amountCents) }
     })

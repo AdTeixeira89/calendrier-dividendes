@@ -50,7 +50,7 @@ export interface MigrationReport {
 const emptyMoved = (): MemberReport['moved'] => ({ expenses: 0, incomes: 0, savingsGoals: 0, documents: 0, subscriptions: 0, recurringIncomes: 0 })
 const emptyShared = (): MemberReport['stayedShared'] => ({ expenses: 0, incomes: 0, savingsGoals: 0, documents: 0 })
 
-const EXPENSE_KEYS = ['householdId', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'amountCents', 'date', 'categoryId', 'merchant', 'paymentMethod', 'memberId', 'scope', 'kind', 'note', 'receiptPath', 'recurrenceId', 'source', 'business', 'categoryPending', 'autoCopy', 'recurringDay']
+const EXPENSE_KEYS = ['householdId', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'amountCents', 'date', 'categoryId', 'merchant', 'paymentMethod', 'memberId', 'scope', 'kind', 'note', 'receiptPath', 'recurrenceId', 'source', 'business', 'categoryPending', 'autoCopy', 'recurringDay', 'account']
 const INCOME_KEYS = ['householdId', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'amountCents', 'date', 'type', 'label', 'memberId', 'scope', 'frequency', 'note', 'recurrenceId']
 const GOAL_KEYS = ['householdId', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'name', 'icon', 'color', 'targetCents', 'currentCents', 'targetDate', 'plannedMonthlyCents', 'archived', 'scope', 'memberId']
 const DOC_KEYS = ['householdId', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'name', 'kind', 'storagePath', 'mimeType', 'sizeBytes']

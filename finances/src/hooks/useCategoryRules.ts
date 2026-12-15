@@ -9,7 +9,7 @@ export function useCategoryRules(householdId: string): StatementMemory | undefin
   return useKeyedSnapshot<StatementMemory>(`${householdId}:${user.uid}`, (onChange) =>
     watchCategoryRules(householdId, user.uid, onChange, (error) => {
       reportSyncError(error)
-      onChange({ rules: {}, business: {}, contributions: {} })
+      onChange({ rules: {}, exact: {}, business: {}, contributions: {} })
     }),
   )
 }

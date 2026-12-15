@@ -479,7 +479,7 @@ describe('confidentialité : le personnel est privé', () => {
   })
 
   it("la mémoire des imports est privée à chaque personne", async () => {
-    const memory = (uid: string) => ({ ...stamp(uid), rules: { CARREFOUR: 'alimentation' }, business: {}, contributions: {} })
+    const memory = (uid: string) => ({ ...stamp(uid), rules: { CARREFOUR: 'alimentation' }, exact: { 'CARTE GARAGE MARTIN': 'impots' }, business: {}, contributions: {} })
     await assertSucceeds(setDoc(doc(db('alice'), priv('alice', 'privateSettings', 'categoryRules')), memory('alice')))
     await assertFails(getDoc(doc(db('bea'), priv('alice', 'privateSettings', 'categoryRules'))))
     await assertFails(setDoc(doc(db('alice'), priv('alice', 'privateSettings', 'autre')), memory('alice')))

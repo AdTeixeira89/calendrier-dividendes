@@ -4,6 +4,7 @@ import { householdCol } from '@/firebase/paths'
 import type { Category, EntityInput } from '@/types'
 import { DEFAULT_CATEGORIES } from '@/utils/defaultCategories'
 import { PRO_CATEGORIES, findProCategory } from '@/utils/business'
+import { findQuickCategory, quickCategoryId, type QuickCategory } from '@/utils/unclassified'
 import { createItem, createItemOnce, deleteItem, updateItem } from './repository'
 
 interface Actor {
@@ -61,4 +62,10 @@ export async function ensureProCategories(householdId: string, categories: Categ
     const pro = PRO_CATEGORIES[kind]
     await createItemOnce(householdId, 'categories', pro.id, { name: pro.name, kind: 'expense', parentId: null, icon: pro.icon, color: pro.color, order: 997, archived: false }, actor)
   }
+}
+
+/** Crée la catégorie d'un raccourci de « À classer » si le foyer n'en a pas déjà une de ce nom (identifiant fixe : jamais en double). */
+export async function ensureQuickCategory(householdId: string, quick: QuickCategory, categories: Category[], actor: Actor): Promise<void> {
+  if (findQuickCategory(quick, categories)) return
+  await createItemOnce(householdId, 'categories', quickCategoryId(quick.key), { name: quick.label, kind: 'expense', parentId: null, icon: quick.icon, color: quick.color, order: 996, archived: false }, actor)
 }

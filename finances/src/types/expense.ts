@@ -28,6 +28,8 @@ export interface Expense extends BaseEntity {
   business?: BusinessKind | null
   /** Importée sans catégorie reconnue ni choisie (rangée par défaut) : ne sert pas à apprendre les catégories. */
   categoryPending?: boolean
+  /** Fichier de relevé d'où vient l'opération (repère du compte source). */
+  account?: string
   /** Reprise automatique d'une dépense récurrente du mois précédent. */
   autoCopy?: boolean
   /** Jour du mois prévu pour une dépense récurrente reprise (évite la dérive 31 → 28 → 28). */

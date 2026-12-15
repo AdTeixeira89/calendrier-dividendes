@@ -6,6 +6,7 @@ import {
   CreditCard,
   FileText,
   Home,
+  Inbox,
   Landmark,
   Scale,
   PiggyBank,
@@ -33,6 +34,7 @@ export const PRIMARY_NAV: NavItem[] = [
 
 /** Menu secondaire (page « Plus » sur mobile, rail latéral sur desktop). */
 export const SECONDARY_NAV: NavItem[] = [
+  { to: '/a-classer', label: 'À classer', icon: Inbox },
   { to: '/enveloppe', label: 'Enveloppe commune', icon: Scale },
   { to: '/patrimoine', label: 'Patrimoine', icon: Landmark },
   { to: '/ia', label: 'IA Finance', icon: Bot },

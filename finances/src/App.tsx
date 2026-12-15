@@ -6,6 +6,7 @@ import { ThemeProvider } from '@/contexts/ThemeContext'
 import { ForgotPasswordPage } from '@/pages/auth/ForgotPasswordPage'
 import { LoginPage } from '@/pages/auth/LoginPage'
 import { RegisterPage } from '@/pages/auth/RegisterPage'
+import { AClasserPage } from '@/pages/AClasserPage'
 import { AnalysePage } from '@/pages/AnalysePage'
 import { CategoriesPage } from '@/pages/CategoriesPage'
 import { DettePage } from '@/pages/DettePage'
@@ -51,6 +52,7 @@ export default function App() {
                     <Route path="categories" element={<CategoriesPage />} />
                     <Route path="epargne" element={<EpargnePage />} />
                     <Route path="enveloppe" element={<EnveloppePage />} />
+                    <Route path="a-classer" element={<AClasserPage />} />
                     <Route path="dette" element={<DettePage />} />
                     <Route path="analyse" element={<AnalysePage />} />
                     <Route path="patrimoine" element={<PatrimoinePage />} />

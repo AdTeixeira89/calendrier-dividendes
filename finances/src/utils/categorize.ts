@@ -1,3 +1,4 @@
+import { cleanBankLabel } from '@shared/cleanLabel'
 import type { BusinessKind, Category, Expense, IncomeType } from '@/types'
 
 /** Majuscules sans accents, pour comparer des libellés bancaires. */
@@ -51,20 +52,6 @@ export function rememberBusiness(rows: { label: string; business: BusinessKind |
   return rules
 }
 
-/** Ajoute à la mémoire les catégories choisies (la dernière choix remplace le précédent) ; borne la taille en oubliant les plus anciennes. */
-export function rememberCategories(rows: { label: string; categoryId: string | null }[], existing: CategoryRules = {}): CategoryRules {
-  const rules: CategoryRules = { ...existing }
-  for (const { label, categoryId } of rows) {
-    const key = merchantKey(label)
-    if (!categoryId || !key) continue
-    delete rules[key] // réinsérée en dernier : les plus anciennes partent en premier
-    rules[key] = categoryId
-  }
-  const keys = Object.keys(rules)
-  for (const old of keys.slice(0, Math.max(0, keys.length - MAX_RULES))) delete rules[old]
-  return rules
-}
-
 /** Règles de commerçants courants, par nom de catégorie par défaut. Un mot par entrée, ou une expression. */
 const RULES: Record<string, string[]> = {
   Alimentation: ['CARREFOUR', 'LECLERC', 'AUCHAN', 'LIDL', 'ALDI', 'INTERMARCHE', 'MONOPRIX', 'CASINO', 'FRANPRIX', 'PICARD', 'BOULANGERIE', 'BOUCHERIE', 'SUPER U', 'U EXPRESS', 'GRAND FRAIS', 'BIOCOOP', 'NATURALIA', 'DELIVEROO', 'UBER EATS', 'RESTAURANT', 'BRASSERIE', 'CAFE', 'PIZZA', 'PIZZERIA', 'SUSHI', 'PATISSERIE', 'TRAITEUR', 'MCDONALD', 'MCDO', 'BURGER KING', 'KFC', 'SUBWAY'],
@@ -109,12 +96,6 @@ export function guessPaymentMethod(label: string): PaymentGuess {
 /** Ce que le foyer a déjà rangé : commerçant → catégorie la plus fréquente. */
 export interface HistoryIndex {
   byKey: Map<string, Map<string, number>>
-  byFirstWord: Map<string, Map<string, number>>
-}
-
-function firstWord(key: string): string | null {
-  const word = key.split(' ')[0] ?? ''
-  return word.length >= 4 ? word : null
 }
 
 function bump(map: Map<string, Map<string, number>>, key: string, categoryId: string) {
@@ -124,15 +105,13 @@ function bump(map: Map<string, Map<string, number>>, key: string, categoryId: st
 }
 
 export function buildHistoryIndex(expenses: Pick<Expense, 'merchant' | 'categoryId' | 'categoryPending'>[]): HistoryIndex {
-  const index: HistoryIndex = { byKey: new Map(), byFirstWord: new Map() }
+  const index: HistoryIndex = { byKey: new Map() }
   for (const e of expenses) {
     // Une catégorie posée par défaut à l'import n'apprend rien (sinon « Autres » finirait par s'imposer).
     if (!e.merchant || e.categoryPending) continue
     const key = merchantKey(e.merchant)
     if (!key) continue
     bump(index.byKey, key, e.categoryId)
-    const word = firstWord(key)
-    if (word) bump(index.byFirstWord, word, e.categoryId)
   }
   return index
 }
@@ -145,27 +124,23 @@ function categoryIdByName(name: string, categories: Category[]): string | null {
 }
 
 /**
- * Catégorie probable d'une dépense : d'abord la catégorie déjà choisie à l'import pour ce
- * commerçant, puis ce que le foyer a déjà fait, puis les règles de commerçants courants. `none` = à choisir.
+ * Catégorie probable d'une dépense, dans l'ordre : règle CONFIRMÉE pour ce libellé exact, règle confirmée pour ce
+ * commerçant, ce que le foyer a déjà rangé pour ce même commerçant, puis les commerçants courants. Jamais de
+ * généralisation au premier mot : « CARREFOUR CITY » n'hérite pas de « CARREFOUR MARKET ». Seules les deux
+ * premières sources viennent d'une confirmation humaine (`memory`) ; les autres sont de simples suggestions.
+ * `none` = inconnu : à classer.
  */
-export function suggestCategory(label: string, history: HistoryIndex, categories: Category[], rules: CategoryRules = {}): { categoryId: string | null; source: Suggestion } {
+export function suggestCategory(label: string, history: HistoryIndex, categories: Category[], rules: CategoryRules = {}, exact: CategoryRules = {}): { categoryId: string | null; source: Suggestion } {
   const key = merchantKey(label)
   const usable = (id: string | undefined) => (id && categories.some((c) => c.id === id && !c.archived) ? id : null)
 
-  // Ce que le foyer a déjà choisi pour ce commerçant à l'import passe avant tout le reste.
+  const exactMatch = usable(exact[exactKeyOf(label)])
+  if (exactMatch) return { categoryId: exactMatch, source: 'memory' }
   const remembered = usable(rules[key])
   if (remembered) return { categoryId: remembered, source: 'memory' }
-  const word = firstWord(key)
-  if (word) {
-    const candidates = new Set(Object.entries(rules).filter(([k]) => firstWord(k) === word).map(([, id]) => id))
-    const similarMemory = candidates.size === 1 ? usable([...candidates][0]) : null
-    if (similarMemory) return { categoryId: similarMemory, source: 'memory' }
-  }
 
-  const exact = usable(mostFrequent(history.byKey.get(key)))
-  if (exact) return { categoryId: exact, source: 'history' }
-  const similar = word ? usable(mostFrequent(history.byFirstWord.get(word))) : null
-  if (similar) return { categoryId: similar, source: 'history' }
+  const known = usable(mostFrequent(history.byKey.get(key)))
+  if (known) return { categoryId: known, source: 'history' }
 
   const padded = ` ${key} `
   for (const [name, keywords] of Object.entries(RULES)) {
@@ -175,6 +150,11 @@ export function suggestCategory(label: string, history: HistoryIndex, categories
     }
   }
   return { categoryId: null, source: 'none' }
+}
+
+/** Clé « libellé exact » (même définition que `exactKey` de utils/unclassified, ici pour éviter une dépendance circulaire). */
+function exactKeyOf(label: string): string {
+  return fold(cleanBankLabel(label)).replace(/[^A-Z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim()
 }
 
 /** Mémoire des versements au budget commun : expéditeur du virement (`merchantKey`) → membre du foyer. */

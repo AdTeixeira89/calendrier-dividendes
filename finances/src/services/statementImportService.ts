@@ -4,6 +4,7 @@ import { cleanBankLabel } from '@shared/cleanLabel'
 import { guessPaymentMethod } from '@/utils/categorize'
 import type { PreviewRow } from '@/utils/statementImport'
 import type { Category } from '@/types'
+import { UNCLASSIFIED_ID } from '@/utils/unclassified'
 import { saveCategoryRules } from './categoryRulesService'
 import { ensureProCategories } from './categoryService'
 import { createItemsOnce, createPrivateItemsOnce } from './repository'
@@ -30,7 +31,7 @@ export interface ImportResult {
  * PRIVÉ : importées comme des saisies manuelles, elles ne sont lisibles que par leur propriétaire. Un revenu
  * personnel (salaire…) est privé lui aussi ; seul un versement d'un membre au budget commun est partagé.
  */
-export async function importStatement(householdId: string, rows: PreviewRow[], fallbackCategoryId: string, actor: Actor, space: Space = COMMON_SPACE, categories: Category[] = [], members: { uid: string; displayName: string }[] = []): Promise<ImportResult> {
+export async function importStatement(householdId: string, rows: PreviewRow[], fallbackCategoryId: string = UNCLASSIFIED_ID, actor: Actor, space: Space = COMMON_SPACE, categories: Category[] = [], members: { uid: string; displayName: string }[] = [], sourceName?: string): Promise<ImportResult> {
   if (space !== COMMON_SPACE && space !== actor.uid) throw new Error("On ne peut importer que dans les dépenses communes ou dans son propre espace.")
   const target = spaceFields(space, actor.uid)
   // Frais d'entreprise : uniquement dans un espace personnel ; leurs catégories « pro » sont créées au besoin.
@@ -43,6 +44,7 @@ export async function importStatement(householdId: string, rows: PreviewRow[], f
       data: {
         amountCents: r.amountCents,
         date: Timestamp.fromDate(r.date),
+        // Catégorie inconnue : « À classer » (identifiant réservé), jamais une vraie catégorie sans confirmation.
         categoryId: r.categoryId ?? fallbackCategoryId,
         merchant: r.merchant,
         paymentMethod: guessPaymentMethod(r.label),
@@ -54,6 +56,8 @@ export async function importStatement(householdId: string, rows: PreviewRow[], f
         source: 'import',
         // Rangée par défaut (aucune catégorie reconnue ni choisie) : elle n'apprendra rien aux prochains relevés.
         ...(r.categoryId === null ? { categoryPending: true } : {}),
+        // Fichier d'origine : repère du compte source dans la file « À classer ».
+        ...(sourceName ? { account: sourceName.slice(0, 60) } : {}),
         ...(personal && r.business ? { business: r.business } : {}),
       },
     }))
@@ -88,10 +92,11 @@ export async function importStatement(householdId: string, rows: PreviewRow[], f
   // Chaque catégorie choisie ou confirmée est retenue pour les relevés suivants (la dernière choix remplace la précédente).
   const remembered = await saveCategoryRules(
     householdId,
-    rows.filter((r) => r.kind === 'expense').map((r) => ({ label: r.label, categoryId: r.categoryId, business: r.business })),
+    rows.filter((r) => r.kind === 'expense').map((r) => ({ label: r.label, categoryId: r.categoryId, confirmed: r.categoryConfirmed, scope: 'merchant' as const, business: r.business })),
     actor,
     {
       business: personal,
+      categories,
       contributions: rows.filter((r) => r.kind === 'income').map((r) => ({ label: r.label, memberId: members.some((m) => m.uid === r.contributorId) ? r.contributorId : null })),
     },
   ).catch(() => 0)

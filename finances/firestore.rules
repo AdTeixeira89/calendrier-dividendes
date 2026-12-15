@@ -166,7 +166,7 @@ service cloud.firestore {
 
     // owner : null pour la collection du foyer (partagé), l'uid du propriétaire pour un espace privé.
     function expenseShape(hid, owner, d) {
-      return d.keys().hasOnly(baseKeys().concat(['amountCents', 'date', 'categoryId', 'merchant', 'paymentMethod', 'memberId', 'scope', 'kind', 'note', 'receiptPath', 'recurrenceId', 'source', 'business', 'categoryPending', 'autoCopy', 'recurringDay']))
+      return d.keys().hasOnly(baseKeys().concat(['amountCents', 'date', 'categoryId', 'merchant', 'paymentMethod', 'memberId', 'scope', 'kind', 'note', 'receiptPath', 'recurrenceId', 'source', 'business', 'categoryPending', 'autoCopy', 'recurringDay', 'account']))
         && d.keys().hasAll(['amountCents', 'date', 'categoryId', 'paymentMethod', 'scope', 'kind'])
         && reqInt(d, 'amountCents', 1, 100000000000)
         && reqTimestamp(d, 'date')
@@ -174,6 +174,7 @@ service cloud.firestore {
         && optText(d, 'merchant', 120)
         && optText(d, 'note', 280)
         && optText(d, 'recurrenceId', 128)
+        && optText(d, 'account', 60)
         && reqIn(d, 'paymentMethod', ['card', 'transfer', 'cash', 'check', 'direct_debit', 'other'])
         && reqIn(d, 'kind', ['one_off', 'recurring', 'exceptional'])
         && optIn(d, 'source', ['import'])
@@ -285,9 +286,9 @@ service cloud.firestore {
     // Mémoire des imports de relevé (catégories choisies, frais d'entreprise, versements) : privée à chaque personne.
     function privateSettingShape(id, d) {
       return id == 'categoryRules'
-        && d.keys().hasOnly(baseKeys().concat(['rules', 'business', 'contributions']))
-        && d.get('rules', {}) is map && d.get('business', {}) is map && d.get('contributions', {}) is map
-        && d.get('rules', {}).size() <= 2500 && d.get('business', {}).size() <= 2500 && d.get('contributions', {}).size() <= 2500;
+        && d.keys().hasOnly(baseKeys().concat(['rules', 'exact', 'business', 'contributions']))
+        && d.get('rules', {}) is map && d.get('exact', {}) is map && d.get('business', {}) is map && d.get('contributions', {}) is map
+        && d.get('rules', {}).size() <= 2500 && d.get('exact', {}).size() <= 2500 && d.get('business', {}).size() <= 2500 && d.get('contributions', {}).size() <= 2500;
     }
 
     // ------------------------------------------------------------------ users
