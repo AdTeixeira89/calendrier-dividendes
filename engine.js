@@ -442,6 +442,17 @@
     };
   }
 
+  /* Montant d'un flux de performance : achat = montant payé ; vente = produit PLAFONNÉ aux titres réellement connus (Ledger.run : flowAmt), exactement comme le résultat réalisé.
+     Un produit de vente de 8 titres alors que 5 seulement sont connus (split manquant) ne doit pas gonfler le gain du portefeuille. */
+  const flowAmt = (r) => (r.type === 'sell' && r.flowAmt != null ? r.flowAmt : r.amt);
+  /* Pondération des flux d'un intervalle (Dietz modifié). Valeur de départ nulle : l'intervalle effectif commence au PREMIER flux (poids 1 pour lui),
+     pas à la date d'échantillonnage précédente (sinon un achat à mi-période est pondéré à moitié et +10 % devient ≈ +20 %). */
+  function flowWeights(V0, fl, d0, d1) {
+    let F = 0, W = 0; if (!fl.length) return { F, W };
+    const t0 = V0 > 1e-9 ? d0 : fl.reduce((m, f) => (f.date < m ? f.date : m), fl[0].date), span = dayNum(d1) - dayNum(t0), w = (f) => (V0 > 1e-9 ? (dayNum(d1) - dayNum(f.date)) / Math.max(1, dayNum(d1) - dayNum(d0)) : (span > 0 ? (dayNum(d1) - dayNum(f.date)) / span : 1));
+    fl.forEach((f) => { F += f.f; W += f.f * w(f); });
+    return { F, W };
+  }
   const splitAfter = (sp, d) => { let f = 1; (sp || []).forEach((s) => { if (s.date > d) f *= s.ratio; }); return f; };
   function portfolioHistory(state, convertAt, o) {
     o = o || {};
@@ -452,7 +463,7 @@
     const byInst = {}; txAll.forEach((t) => { (byInst[t.holdingId] = byInst[t.holdingId] || []).push(t); });
     const sortTx = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.time || '') < (b.time || '') ? -1 : (a.time || '') > (b.time || '') ? 1 : 0);
 
-    const list = []; const coverage = { total: 0, missing: [], estimated: [], retro: [], unknownCost: [], noDaily: false };
+    const list = []; const coverage = { total: 0, missing: [], estimated: [], retro: [], unknownCost: [], capped: [], noDaily: false };
     insts.forEach((it) => {
       const h = it.h, txs = (byInst[h.id] || []).slice().sort(sortTx), isin = Ledger ? Ledger.holdingIsin(h) : '';
       const sign = (t) => (t.type === 'buy' ? 1 : -1);
@@ -480,6 +491,7 @@
       const cumul = ledgerRows ? ledgerRows.map((r) => ({ date: r.date, q: r.qtyAfter })) : [];
       coverage.total++;
       if (!txMode) { coverage.retro.push(name); if (unknownCost) coverage.unknownCost.push(name); }
+      else if (ledgerRows) ledgerRows.forEach((r) => { if (r.type === 'sell' && r.heldBefore != null) coverage.capped.push({ name, date: r.date, sold: num(r.qty), held: r.heldBefore }); });      // vente > titres connus : produit plafonné, signalé
       list.push({ id: h.id, name, cur: h.currency || 'EUR', kind: it.kind, txMode, cumul, ledgerRows, price: priceLookup(h), live: it.kind === 'holding', hasHist: !!(h.hist && ((h.hist.c && h.hist.c.length) || (h.hist.d && h.hist.d.t.length))), hasDaily: !!(h.hist && h.hist.d && h.hist.d.t && h.hist.d.t.length),
         dailyStart: h.hist && h.hist.d && h.hist.d.t && h.hist.d.t.length ? h.hist.d.t[0] : null, q0: cq, firstTx: txs.length ? txs[0].date : null, histFrom: h.hist && h.hist.from ? h.hist.from + '-01' : null,
         rowsAt: ledgerRows, adjSplits: mkt });
@@ -555,17 +567,17 @@
 
     // flux (achats = apports, ventes = retraits), en devise de base au taux du mois d'exécution
     const flows = [];
-    list.forEach((x) => { if (!x.txMode || !x.rowsAt) return; x.rowsAt.forEach((r) => { if (r.amt != null) flows.push({ date: r.date, f: (r.type === 'buy' ? 1 : -1) * r.amt }); }); });
+    list.forEach((x) => { if (!x.txMode || !x.rowsAt) return; x.rowsAt.forEach((r) => { const a = flowAmt(r); if (a != null) flows.push({ date: r.date, f: (r.type === 'buy' ? 1 : -1) * a }); }); });
     flows.sort((a, b) => (a.date < b.date ? -1 : 1));
     // sous-ensemble pour le rendement annuel (TRI) quand tout n'est pas exploitable : positions avec historique d'opérations cohérent ET valorisées aujourd'hui
     // (+ positions soldées) ; les autres sont exclues des flux ET de la valeur terminale, et comptées à part.
     const xs = { flows: [], endValue: 0, held: 0, total: list.filter((x) => x.live).length, excluded: [] };
     list.forEach((x) => {
-      if (!x.live) { if (x.txMode && x.rowsAt) x.rowsAt.forEach((r) => { if (r.amt != null) xs.flows.push({ date: r.date, f: (r.type === 'buy' ? 1 : -1) * r.amt }); }); return; }
+      if (!x.live) { if (x.txMode && x.rowsAt) x.rowsAt.forEach((r) => { const a = flowAmt(r); if (a != null) xs.flows.push({ date: r.date, f: (r.type === 'buy' ? 1 : -1) * a }); }); return; }
       const v = lastVals[x.id];
       if (!x.txMode || !x.rowsAt) { xs.excluded.push(x.name); return; }
       if (v === undefined) { /* position à zéro aujourd'hui : ses flux comptent, valeur terminale nulle */ } else if (v === null) { xs.excluded.push(x.name); return; } else { xs.endValue += v; xs.held++; }
-      x.rowsAt.forEach((r) => { if (r.amt != null) xs.flows.push({ date: r.date, f: (r.type === 'buy' ? 1 : -1) * r.amt }); });
+      x.rowsAt.forEach((r) => { const a = flowAmt(r); if (a != null) xs.flows.push({ date: r.date, f: (r.type === 'buy' ? 1 : -1) * a }); });
     });
     xs.flows.sort((a, b) => (a.date < b.date ? -1 : 1));
     // performance pondérée dans le temps
@@ -575,9 +587,8 @@
     if (s0 < points.length - 1) {
       let idx = 1; perf.from = points[s0].date; perf.points.push({ date: points[s0].date, pct: 0 });
       for (let k = s0 + 1; k < points.length; k++) {
-        const d0 = points[k - 1].date, d1 = points[k].date, span = Math.max(1, dayNum(d1) - dayNum(d0));
-        let F = 0, W = 0; flows.forEach((f) => { if (f.date > d0 && f.date <= d1) { F += f.f; W += f.f * ((dayNum(d1) - dayNum(f.date)) / span); } });
-        const V0 = points[k - 1].value, V1 = points[k].value, den = V0 + W;
+        const d0 = points[k - 1].date, d1 = points[k].date;
+        const V0 = points[k - 1].value, V1 = points[k].value, fw = flowWeights(V0, flows.filter((f) => f.date > d0 && f.date <= d1), d0, d1), F = fw.F, W = fw.W, den = V0 + W;
         if (den > 1e-9) idx *= 1 + (V1 - V0 - F) / den;
         perf.points.push({ date: d1, pct: idx - 1 });
       }
@@ -729,16 +740,16 @@
     const flowIn = (a, b) => flows.filter((f) => f.date > a && f.date <= b), divIn = (a, b) => divs.filter((d) => d.date > a && d.date <= b);
     while (s < e && !(pts[s].value > 1e-9) && !flowIn(pts[s].date, pts[s + 1].date).length) s++;       // avant le premier investissement : rien à mesurer
     if (s >= e) return fail('aucun investissement sur la période');
-    const d0 = pts[s].date, d1 = pts[e].date, span = Math.max(1, dayNum(d1) - dayNum(d0));
+    const d0 = pts[s].date, d1 = pts[e].date;
     const V0 = pts[s].value, V1 = pts[e].value;
     const fl = flowIn(d0, d1), buys = fl.filter((f) => f.f > 0).reduce((a, f) => a + f.f, 0), sells = Math.abs(fl.filter((f) => f.f < 0).reduce((a, f) => a + f.f, 0)), F = buys - sells;
     const dv = divIn(d0, d1), D = dv.reduce((a, d) => a + d.v, 0);
     // pondération dans le temps
     let idx = 1, wsum = 0;
-    fl.forEach((f) => { wsum += f.f * ((dayNum(d1) - dayNum(f.date)) / span); });
+    wsum = flowWeights(V0, fl, d0, d1).W;
     for (let k = s + 1; k <= e; k++) {
-      const a = pts[k - 1].date, b = pts[k].date, sp = Math.max(1, dayNum(b) - dayNum(a));
-      let Fk = 0, Wk = 0; flowIn(a, b).forEach((f) => { Fk += f.f; Wk += f.f * ((dayNum(b) - dayNum(f.date)) / sp); });
+      const a = pts[k - 1].date, b = pts[k].date;
+      const fwk = flowWeights(pts[k - 1].value, flowIn(a, b), a, b), Fk = fwk.F, Wk = fwk.W;
       const Dk = divIn(a, b).reduce((x, d) => x + d.v, 0), den = pts[k - 1].value + Wk;
       if (den > 1e-9) idx *= 1 + (pts[k].value - pts[k - 1].value - Fk + Dk) / den;
     }

@@ -266,6 +266,36 @@ console.log(n + ' tests passed');
     const s3 = { holdings: [D], archive: [], payments: [], transactions: [tx('1', 'd', '2026-01-10', 'buy', 10, 100), tx('2', 'd', '2026-06-10', 'buy', 10, 100)] };
     const h3 = E.portfolioHistory(s3, cvAt, { months: 0, today: td }); assert.ok(h3.perf.pct > 0.09 && h3.perf.pct < 0.111, 'environ +10 % : ' + h3.perf.pct);
   });
+  t('performance : premier investissement à mi-période = +10 % réels (le premier intervalle commence à la date du premier flux, pas avant)', () => {
+    // 10 titres achetés 100 € le 15/03, valeur finale 1 100 € (cours 110 en fin de mars, constant ensuite)
+    const P = hh('p', { quantity: 10, price: 110, hist: monthly('2026-01', [100, 100, 110, 110, 110, 110, 110, 110, 110, 110]) });
+    const sp = { holdings: [P], archive: [], payments: [], transactions: [tx('1', 'p', '2026-03-15', 'buy', 10, 100)] };
+    const h = E.portfolioHistory(sp, cvAt, { months: 0, today: td });
+    assert.ok(Math.abs(h.perf.pct - 0.10) < 1e-9, 'performance = +10 % (et non ≈ +19 % / +20 %) : ' + h.perf.pct);
+    const r = E.periodReturn(h, [], td, {}); assert.ok(r.ok && Math.abs(r.pct - 0.10) < 1e-9, 'rentabilité de période = +10 % : ' + r.pct);
+    assert.ok(Math.abs(r.marketGain - 100) < 1e-9, 'gain de marché = 100 €');
+    // cours constant après un versement : 0 € de performance, toujours
+    const Q = hh('q', { quantity: 10, price: 100, hist: monthly('2026-01', [100, 100, 100, 100, 100, 100, 100, 100, 100, 100]) });
+    const sq = { holdings: [Q], archive: [], payments: [], transactions: [tx('1', 'q', '2026-03-15', 'buy', 10, 100)] };
+    const hq = E.portfolioHistory(sq, cvAt, { months: 0, today: td }); assert.ok(Math.abs(hq.perf.pct) < 1e-12, 'cours constant : 0 % : ' + hq.perf.pct);
+    const rq = E.periodReturn(hq, [], td, {}); assert.ok(Math.abs(rq.pct) < 1e-12 && Math.abs(rq.marketGain) < 1e-9, 'période : 0 % et 0 €');
+    // achat le dernier jour d'un intervalle : pas de division par zéro, 0 %
+    const sq2 = { holdings: [Q], archive: [], payments: [], transactions: [tx('1', 'q', '2026-03-31', 'buy', 10, 100)] };
+    assert.ok(Math.abs(E.portfolioHistory(sq2, cvAt, { months: 0, today: td }).perf.pct) < 1e-12, 'achat en fin de mois : 0 %');
+  });
+  t('performance : vente supérieure à la quantité connue (split manquant) — le flux de performance est plafonné comme le résultat réalisé, et l\'anomalie est signalée', () => {
+    // 5 titres achetés 100 €, vente de 8 titres pour 1 600 € : seuls 5 titres sont connus → produit retenu 1 600 × 5/8 = 1 000 €, réalisé 500 €
+    const Z = hh('z', { hist: monthly('2026-01', [100, 100, 100, 100, 100, 100, 100, 100, 100, 100]) });
+    const sz = { holdings: [], archive: [Z], payments: [], transactions: [tx('1', 'z', '2026-01-15', 'buy', 5, 100), tx('2', 'z', '2026-03-10', 'sell', 8, 200, 1600)] };
+    const h = E.portfolioHistory(sz, cvAt, { months: 0, today: td });
+    assert.strictEqual(h.summary.netFlows, 500 - 1000, 'flux net = achat 500 − produit plafonné 1 000 (et non − 1 600)');
+    assert.ok(Math.abs(h.summary.marketGain - 500) < 1e-9, 'gain = réalisé plafonné (500 €), et non 1 100 € : ' + h.summary.marketGain);
+    assert.strictEqual(h.coverage.capped.length, 1, 'anomalie signalée'); assert.deepStrictEqual([h.coverage.capped[0].date, h.coverage.capped[0].sold, h.coverage.capped[0].held], ['2026-03-10', 8, 5]);
+    const r = E.periodReturn(h, [], td, {}); assert.ok(r.ok && Math.abs(r.totalGain - 500) < 1e-9, 'rentabilité de période : 500 € : ' + r.totalGain);
+    // vente exacte : aucun plafonnement, aucune anomalie
+    const sz2 = { holdings: [], archive: [Z], payments: [], transactions: [tx('1', 'z', '2026-01-15', 'buy', 5, 100), tx('2', 'z', '2026-03-10', 'sell', 5, 120, 600)] };
+    const h2 = E.portfolioHistory(sz2, cvAt, { months: 0, today: td }); assert.strictEqual(h2.coverage.capped.length, 0); assert.strictEqual(h2.summary.netFlows, 500 - 600);
+  });
   t('historique : sans cours de marché, valorisation au dernier prix d\'opération, signalée comme estimation (jamais silencieuse)', () => {
     const X = hh('x', { quantity: 5, price: 20, hist: monthly('2026-06', [10, 11, 12, 13, 14]) });        // cours seulement depuis juin 2026
     const s2 = { holdings: [X], archive: [], payments: [], transactions: [tx('1', 'x', '2026-02-01', 'buy', 5, 9)] };

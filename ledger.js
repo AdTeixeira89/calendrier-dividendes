@@ -329,8 +329,10 @@
       } else {
         hasSell = true;
         const avg = qty > EPS ? cost / qty : 0, sold = Math.min(q, Math.max(qty, 0));
-        if (q - qty > EPS) { negative = true; row.issue = 'Vente supérieure à la quantité détenue (historique incomplet ?)'; issues.push({ date: e.date, msg: row.issue }); }
+        if (q - qty > EPS) { negative = true; row.issue = 'Vente supérieure à la quantité détenue (historique incomplet ?)'; row.heldBefore = r8(Math.max(qty, 0)); issues.push({ date: e.date, msg: row.issue }); }
         const costOut = avg * sold;
+        // produit PRIS EN COMPTE pour la performance : plafonné à la part des titres réellement connus (même règle que le résultat réalisé)
+        if (e.amt != null) row.flowAmt = q > 0 ? e.amt * (sold / q) : 0;
         if (e.amt != null && costUnknown === 0 && sold > 0) {
           const proceeds = e.amt * (sold / q);
           row.realized = r2(proceeds - costOut); row.realizedPct = costOut > 0 ? (proceeds - costOut) / costOut : null; row.costOut = r2(costOut);
