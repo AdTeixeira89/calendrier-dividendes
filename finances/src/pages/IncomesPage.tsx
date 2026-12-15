@@ -13,6 +13,7 @@ import { useMonthlyIncomes } from '@/hooks/useMonthlyIncomes'
 import type { Income } from '@/types'
 import { currentMonthKey } from '@/utils/month'
 import { sumCents } from '@/utils/monthlyStats'
+import { revenueOnly } from '@/utils/revenue'
 
 export function IncomesPage() {
   const { household, canWrite } = useHousehold()
@@ -31,7 +32,8 @@ export function IncomesPage() {
     }
   }
 
-  const total = incomes ? sumCents(incomes) : null
+  // Un versement au budget commun est un transfert vers l'enveloppe : il figure dans la liste mais pas dans le total des revenus.
+  const total = incomes ? sumCents(revenueOnly(incomes)) : null
 
   return (
     <div className="stack animate-in">

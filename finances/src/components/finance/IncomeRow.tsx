@@ -14,6 +14,7 @@ export function IncomeRow({ income, onClick }: { income: Income; onClick: () => 
         <span className="subtle">
           {day} · {INCOME_TYPE_LABELS[income.type]}
           {income.recurrenceId && ' · Automatique'}
+          {income.type === 'contribution' && ' · Transfert (hors revenus)'}
           {income.private && ' · Privé'}
         </span>
       </span>

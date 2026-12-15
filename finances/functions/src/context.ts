@@ -1,6 +1,7 @@
 import { expenseFetchBounds, expenseMonthKey } from './shared/budgetMonth.js'
 import type { Firestore } from 'firebase-admin/firestore'
 import { sumCents, savingsRatePercent, type Cents } from './money.js'
+import { isTransferType } from './shared/envelope.js'
 
 export interface FactItem {
   /** Identifiant stable référencé par l'IA dans ses réponses (`source`). */
@@ -50,7 +51,8 @@ export async function computeHouseholdFacts(db: Firestore, householdId: string, 
 
   const categoryNames = new Map(categoriesSnap.docs.map((d) => [d.id, (d.data().name as string) ?? d.id]))
 
-  const totalIncomeCents = sumCents(incomesSnap.docs.map((d) => d.data().amountCents as Cents))
+  // Revenus au sens propre : un versement au budget commun est un transfert, pas un revenu (ni pour le taux d'épargne, ni pour l'IA).
+  const totalIncomeCents = sumCents(incomesSnap.docs.filter((d) => !isTransferType(d.data().type as string | undefined)).map((d) => d.data().amountCents as Cents))
   const totalExpensesCents = sumCents(expensesSnap.docs.map((d) => d.data().amountCents as Cents))
   const rate = savingsRatePercent(totalIncomeCents, totalExpensesCents)
 

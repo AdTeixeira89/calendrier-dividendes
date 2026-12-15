@@ -39,7 +39,7 @@ export function BudgetSection({ month }: { month: MonthKey }) {
         <div className="stack">
           <AmountField label="Budget global du mois" value={cents} onChange={setCents} autoFocus />
           <p className="subtle" style={{ fontSize: 'var(--text-sm)' }}>
-            Un seul montant pour toutes les dépenses communes (charges fixes, courses, électricité…), pas un budget par catégorie. Sans montant, on prend le total versé par chacun.
+            Un seul montant pour toutes les dépenses communes (charges fixes, courses, électricité…), pas un budget par catégorie. Sans montant, on prend ce qui a réellement été versé (report compris).
           </p>
           <div className="row">
             <Button block onClick={() => save(cents)}>
@@ -54,7 +54,7 @@ export function BudgetSection({ month }: { month: MonthKey }) {
         </div>
       ) : split.budgetCents <= 0 ? (
         <p className="subtle" style={{ fontSize: 'var(--text-sm)' }}>
-          Aucun budget pour l’instant : définissez un montant global, ou réglez la part versée par chacun dans « Répartition des revenus » (page Revenus).
+          Aucun budget pour l’instant : aucun versement n’est enregistré. Importez votre relevé (les versements sont proposés), ajoutez un revenu de type « Versement au budget commun », ou définissez un montant global.
         </p>
       ) : (
         <>
@@ -68,7 +68,7 @@ export function BudgetSection({ month }: { month: MonthKey }) {
             <ProgressBar value={used} tone={over ? 'expense' : 'saving'} label="Budget commun consommé" size="lg" />
             <p className="subtle" style={{ fontSize: 'var(--text-sm)' }}>
               {eur(split.commonSpentCents)} dépensés sur {eur(split.budgetCents)}
-              {overrideCents === null && ' (total versé par chacun)'} · prêts compris
+              {overrideCents === null && ' (versé réel + report)'} · prêts compris
             </p>
           </div>
           {split.commonCents > 0 && (
@@ -77,7 +77,7 @@ export function BudgetSection({ month }: { month: MonthKey }) {
                 .filter((m) => m.commonCents > 0)
                 .map((m) => (
                   <li key={m.memberId} className="subtle">
-                    <strong style={{ color: 'var(--text)' }}>{nameOf(m.memberId)}</strong> : versé {eur(m.commonCents)} · part dépensée {eur(m.spentShareCents)} ·{' '}
+                    <strong style={{ color: 'var(--text)' }}>{nameOf(m.memberId)}</strong> : versé {eur(m.commonCents)} sur {eur(m.plannedCents)} · part dépensée {eur(m.spentShareCents)} ·{' '}
                     <span style={m.leftCents < 0 ? { color: 'var(--danger)' } : undefined}>reste {eur(m.leftCents)}</span>
                   </li>
                 ))}

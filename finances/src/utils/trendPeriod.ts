@@ -2,6 +2,7 @@ import type { Cents } from '@/types'
 import type { Expense } from '@/types/expense'
 import type { Income } from '@/types/income'
 import { budgetMonthBounds, expenseBudgetMonth } from './budgetMonth'
+import { revenueOnly } from './revenue'
 import { formatMonthKey, monthKey, monthRange, shiftMonth, type MonthKey } from './month'
 
 export type TrendPeriod = '1m' | '3m' | '6m' | '12m' | 'all'
@@ -48,7 +49,9 @@ const WEEK_COUNT = 4
  * Les dépenses courantes sont rangées par mois budgétaire (celles du 1er au 5 comptent pour le mois précédent) ;
  * les récurrentes et mensualités de prêt dans le mois de leur date ; les revenus restent par mois civil.
  */
-export function buildPeriodPoints(period: TrendPeriod, month: MonthKey, expenses: Expense[], incomes: Income[]): PeriodPoint[] {
+export function buildPeriodPoints(period: TrendPeriod, month: MonthKey, expenses: Expense[], allIncomes: Income[]): PeriodPoint[] {
+  // Les versements au budget commun sont des transferts : jamais dans les revenus des tendances.
+  const incomes = revenueOnly(allIncomes)
   if (period === '1m') {
     const { start, end } = budgetMonthBounds(month)
     const dayMs = 86_400_000

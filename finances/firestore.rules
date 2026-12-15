@@ -272,7 +272,7 @@ service cloud.firestore {
 
     // Réglages du foyer : un document par identifiant connu, schéma propre à chacun.
     function householdSettingShape(hid, id, d) {
-      return (id == 'budgetSplit' && d.keys().hasOnly(baseKeys().concat(['plans'])) && d.get('plans', null) is map && d.plans.size() <= 20)
+      return (id == 'budgetSplit' && d.keys().hasOnly(baseKeys().concat(['plans', 'history'])) && d.get('plans', null) is map && d.plans.size() <= 20 && (d.get('history', null) == null || (d.history is map && d.history.size() <= 600)))
         || (id == 'budgetGlobal' && d.keys().hasOnly(baseKeys().concat(['totalCents'])) && optInt(d, 'totalCents', 1, 100000000000))
         || (id == 'recurringCopies' && d.keys().hasOnly(baseKeys().concat(['skipped'])) && d.get('skipped', null) is list && d.skipped.size() <= 5000)
         || (id == 'alerts'

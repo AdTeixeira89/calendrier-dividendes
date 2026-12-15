@@ -10,6 +10,7 @@ import { AnalysePage } from '@/pages/AnalysePage'
 import { CategoriesPage } from '@/pages/CategoriesPage'
 import { DettePage } from '@/pages/DettePage'
 import { DocumentsPage } from '@/pages/DocumentsPage'
+import { EnveloppePage } from '@/pages/EnveloppePage'
 import { EpargnePage } from '@/pages/EpargnePage'
 import { ExpensesPage } from '@/pages/ExpensesPage'
 import { HomePage } from '@/pages/HomePage'
@@ -49,6 +50,7 @@ export default function App() {
                     <Route path="importer-releve" element={<ImportStatementPage />} />
                     <Route path="categories" element={<CategoriesPage />} />
                     <Route path="epargne" element={<EpargnePage />} />
+                    <Route path="enveloppe" element={<EnveloppePage />} />
                     <Route path="dette" element={<DettePage />} />
                     <Route path="analyse" element={<AnalysePage />} />
                     <Route path="patrimoine" element={<PatrimoinePage />} />

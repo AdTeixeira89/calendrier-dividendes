@@ -538,7 +538,8 @@ describe('usage commun inchangé', () => {
       }),
     )
     await assertSucceeds(setDoc(doc(f, `households/${HID}/assets/a1`), { ...stamp('alice'), name: 'Livret', type: 'savings', valueCents: 500000, valuedAt: Timestamp.now(), history: [], archived: false }))
-    await assertSucceeds(setDoc(doc(f, `households/${HID}/settings/budgetSplit`), { ...stamp('alice'), plans: { alice: { commonCents: 150000, savingsCents: 0, investCents: 0 } } }))
+    await assertSucceeds(setDoc(doc(f, `households/${HID}/settings/budgetSplit`), { ...stamp('alice'), plans: { alice: { commonCents: 150000, savingsCents: 0, investCents: 0 } }, history: { '0000-00': { alice: { commonCents: 100000 } }, '2026-12': { alice: { commonCents: 150000 } } } }))
+    await assertFails(setDoc(doc(f, `households/${HID}/settings/budgetSplit`), { ...stamp('alice'), plans: {}, history: 'x' }))
     await assertSucceeds(setDoc(doc(db('bea'), `households/${HID}/settings/budgetGlobal`), { ...stamp('bea'), totalCents: 300000 }))
     await assertFails(setDoc(doc(f, `households/${HID}/settings/inconnu`), { ...stamp('alice'), x: 1 }))
   })

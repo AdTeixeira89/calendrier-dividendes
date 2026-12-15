@@ -2,9 +2,8 @@ import { evaluateAlerts, type FinancialAlert } from '@shared/alerts'
 import { currentBudgetMonthKey } from '@/utils/budgetMonth'
 import { previousMonthKey } from '@/utils/month'
 import { useAlertSettings } from './useAlertSettings'
-import { useBudgetSplit } from './useBudgetSplit'
-import { useGlobalBudget } from './useGlobalBudget'
-import { commonBudgetCents } from '@shared/budget'
+import { revenueOnly } from '@/utils/revenue'
+import { useCommonBudget } from './useCommonBudget'
 import { useCategories } from './useCategories'
 import { useCommonMonthlyExpenses } from './useMonthlyExpenses'
 import { useMonthlyIncomes } from './useMonthlyIncomes'
@@ -25,12 +24,12 @@ export function useFinancialAlerts(householdId: string): FinancialAlert[] | unde
   const incomes = useMonthlyIncomes(householdId, month)
   const prevExpenses = useCommonMonthlyExpenses(householdId, prevMonth)
   const prevIncomes = useMonthlyIncomes(householdId, prevMonth)
-  const budgetOverride = useGlobalBudget(householdId)
-  const budgetSplit = useBudgetSplit(householdId)
+  // Budget = ce qui a RÉELLEMENT été versé (report compris), ou le budget global inscrit : jamais le plan.
+  const commonBudget = useCommonBudget(month)
   const categories = useCategories(householdId)
   const subscriptions = useSubscriptions(householdId)
 
-  if (!settings || !expenses || !incomes || !prevExpenses || !prevIncomes || budgetOverride === undefined || !budgetSplit || !categories || !subscriptions) {
+  if (!settings || !expenses || !incomes || !prevExpenses || !prevIncomes || !commonBudget || !categories || !subscriptions) {
     return undefined
   }
 
@@ -38,11 +37,11 @@ export function useFinancialAlerts(householdId: string): FinancialAlert[] | unde
     today: new Date(),
     month,
     expenses: expenses.map((e) => ({ amountCents: e.amountCents, categoryId: e.categoryId })),
-    incomeCents: sum(incomes),
-    budgetCents: commonBudgetCents(budgetOverride, budgetSplit.plans),
+    incomeCents: sum(revenueOnly(incomes)),
+    budgetCents: commonBudget.split.budgetCents,
     categoryNames: Object.fromEntries(categories.map((c) => [c.id, c.name])),
     subscriptions: subscriptions.map((s) => ({ id: s.id, name: s.name, amountCents: s.amountCents, period: s.period, nextDate: s.nextDate?.toDate() ?? null, archived: s.archived })),
-    previousMonth: { month: prevMonth, incomeCents: sum(prevIncomes), expenseCents: sum(prevExpenses) },
+    previousMonth: { month: prevMonth, incomeCents: sum(revenueOnly(prevIncomes)), expenseCents: sum(prevExpenses) },
     settings,
   })
 }

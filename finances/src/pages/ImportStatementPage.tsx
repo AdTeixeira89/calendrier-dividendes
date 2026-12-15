@@ -27,7 +27,7 @@ import { buildImportPreview, type PreviewRow } from '@/utils/statementImport'
 import styles from './ImportStatementPage.module.css'
 
 const MAX_BYTES = 5 * 1024 * 1024
-const FLAG_LABELS = { imported: 'Déjà importée', duplicate: 'Déjà saisie ? (même montant, même jour)', transfer: 'Virement entre vos comptes' } as const
+const FLAG_LABELS = { imported: 'Déjà importée', duplicate: 'Déjà saisie ? (même montant, même jour)', transfer: 'Virement entre vos comptes', toConfirm: 'Versement possible au budget commun : choisissez la personne', pairedTransfer: 'Autre côté d’un versement déjà compté : ignoré pour ne le compter qu’une fois' } as const
 
 interface Parsed {
   rows: StatementRow[]
@@ -71,7 +71,9 @@ export function ImportStatementPage() {
   const rows = useMemo(
     () =>
       preview?.map((p) => {
-        const row = { ...p, ...overrides[p.id] }
+        const merged = { ...p, ...overrides[p.id] }
+        // Versement possible : dès que la personne est choisie, la ligne n'est plus « à confirmer ».
+        const row = merged.flag === 'toConfirm' && merged.contributorId ? { ...merged, flag: null } : merged
         if (!personalSpace || row.kind !== 'expense') return { ...row, business: null as BusinessKind | null }
         return row.business && !row.categoryId && categories ? { ...row, categoryId: proCategoryId(categories, row.business) } : row
       }) ?? null,
@@ -112,7 +114,8 @@ export function ImportStatementPage() {
 
   function setAll(include: boolean) {
     if (!rows) return
-    setOverrides((o) => Object.fromEntries(rows.map((r) => [r.id, { ...o[r.id], include: include && r.flag !== 'imported' }])))
+    // « Tout cocher » ne réactive jamais une ligne déjà importée, un autre côté de versement ou un versement non confirmé.
+    setOverrides((o) => Object.fromEntries(rows.map((r) => [r.id, { ...o[r.id], include: include && r.flag !== 'imported' && r.flag !== 'pairedTransfer' && r.flag !== 'toConfirm' }])))
   }
 
   const selected = rows?.filter((r) => r.include) ?? []
@@ -252,6 +255,10 @@ export function ImportStatementPage() {
                       {row.date.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' })} · {row.label}
                     </span>
                     {row.flag && <span className={`${styles.chip} ${styles.chipWarn}`}>{FLAG_LABELS[row.flag]}</span>}
+                    {row.kind === 'income' && row.contributorSuggestions.length > 0 && !row.contributorId && (
+                      <span className={styles.chip}>Peut-être : {row.contributorSuggestions.map((uid) => members.find((m) => m.uid === uid)?.displayName ?? 'Membre').join(' ou ')}</span>
+                    )}
+                    {row.pairedExpenseId && <span className={`${styles.chip} ${styles.chipWarn}`}>Le côté sortant est déjà enregistré en dépense : supprimez-le pour ne pas compter ce versement deux fois</span>}
                     {row.kind === 'expense' && (row.suggestion === 'memory' || row.suggestion === 'history') && <span className={styles.chip}>Catégorie retenue</span>}
                     {personalSpace && row.kind === 'expense' && (
                       <div className={styles.pro}>
@@ -321,8 +328,8 @@ export function ImportStatementPage() {
                     {row.kind === 'income' ? (
                       <>
                         <span className={styles.chip}>Revenu · {INCOME_TYPE_LABELS[row.contributorId ? 'contribution' : row.incomeType]}</span>
-                        <select className={styles.select} value={row.contributorId ?? ''} aria-label={`Versement au budget commun : ${row.merchant}`} onChange={(e) => setRow(row.id, { contributorId: e.target.value || null })}>
-                          <option value="">Revenu ordinaire</option>
+                        <select className={styles.select} value={row.contributorId ?? ''} aria-label={`Versement au budget commun : ${row.merchant}`} onChange={(e) => setRow(row.id, e.target.value ? { contributorId: e.target.value, include: true } : { contributorId: null })}>
+                          <option value="">{row.contributorSuggestions.length > 0 ? 'À confirmer — pas un versement ?' : 'Revenu ordinaire'}</option>
                           {members.map((m) => (
                             <option key={m.uid} value={m.uid}>
                               Versement de {m.displayName}

@@ -2,7 +2,11 @@ import { useState, type FormEvent } from 'react'
 import { Button, Notice, Sheet } from '@/components/ui'
 import { useCurrentUser } from '@/hooks/useAuth'
 import { useHousehold } from '@/hooks/useHousehold'
+import { planAt } from '@shared/envelope'
+import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { saveBudgetSplit } from '@/services/budgetSplitService'
+import { currentBudgetMonthKey } from '@/utils/budgetMonth'
+import { formatMonthKey, shiftMonth } from '@/utils/month'
 import type { Cents } from '@/types'
 import { EMPTY_PLAN, type BudgetSplitSettings, type MemberPlan } from '@/utils/budgetSplit'
 import { toUserMessage } from '@/utils/firebaseErrors'
@@ -20,7 +24,14 @@ type Field = keyof MemberPlan
 export function BudgetSplitSheet({ open, onClose, householdId, settings }: BudgetSplitSheetProps) {
   const user = useCurrentUser()
   const { members } = useHousehold()
-  const [plans, setPlans] = useState<Record<string, MemberPlan>>(() => Object.fromEntries(members.map((m) => [m.uid, settings.plans[m.uid] ?? EMPTY_PLAN])))
+  const current = currentBudgetMonthKey()
+  const next = shiftMonth(current, 1)
+  // Le plan s'applique à partir du mois choisi : les mois clos gardent leur plan d'origine.
+  const [from, setFrom] = useState(current)
+  const [plans, setPlans] = useState<Record<string, MemberPlan>>(() => {
+    const inForce = planAt(settings, current) as Record<string, MemberPlan>
+    return Object.fromEntries(members.map((m) => [m.uid, inForce[m.uid] ?? EMPTY_PLAN]))
+  })
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -33,7 +44,7 @@ export function BudgetSplitSheet({ open, onClose, householdId, settings }: Budge
     setError(null)
     setLoading(true)
     try {
-      await saveBudgetSplit(householdId, { plans }, user)
+      await saveBudgetSplit(householdId, settings, plans, from, current, user)
       onClose()
     } catch (err) {
       setError(toUserMessage(err))
@@ -47,7 +58,19 @@ export function BudgetSplitSheet({ open, onClose, householdId, settings }: Budge
       <form className="stack" onSubmit={onSubmit} noValidate>
         {error && <Notice tone="danger">{error}</Notice>}
         <p className="subtle" style={{ fontSize: 'var(--text-sm)' }}>
-          Montants mensuels. « Versé au budget commun » est ce que chaque personne met réellement dans les dépenses du foyer ; épargne et investissement restent à part.
+          Montants mensuels PRÉVUS. « Versé au budget commun » est ce que chaque personne doit mettre dans les dépenses du foyer : l’app le compare à ce qui a réellement été versé (relevés importés). Épargne et investissement restent à part.
+        </p>
+        <SegmentedControl
+          label="Ce plan s’applique à partir de"
+          value={from}
+          onChange={setFrom}
+          options={[
+            { value: current, label: formatMonthKey(current) },
+            { value: next, label: formatMonthKey(next) },
+          ]}
+        />
+        <p className="subtle" style={{ fontSize: 'var(--text-sm)' }}>
+          Les mois déjà clos gardent leur plan : ils ne sont jamais réécrits.
         </p>
         {members.map((m) => {
           const plan = plans[m.uid] ?? EMPTY_PLAN

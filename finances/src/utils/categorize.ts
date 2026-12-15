@@ -193,27 +193,37 @@ export function rememberContributions(rows: { label: string; memberId: string | 
   return rules
 }
 
+export interface ContributionClass {
+  /** Personne CONFIRMÉE : règle retenue après un choix de l'utilisateur, sans conflit avec le libellé. */
+  confirmed: string | null
+  /** Personnes possibles (prénom lu dans le libellé, montant égal au versement prévu, règle en conflit) : à confirmer, jamais attribuées seules. */
+  suggested: string[]
+}
+
 /**
- * Qui a fait ce virement reçu ? D'abord ce que le foyer a déjà indiqué pour cet expéditeur, puis le prénom
- * lu dans le libellé, puis le montant s'il correspond au versement prévu d'une seule personne. null = à indiquer.
+ * Qui a fait ce virement reçu ? Une attribution n'est AUTOMATIQUE que si l'utilisateur l'a déjà confirmée pour cet
+ * expéditeur (mémoire) et que le libellé ne dit pas autre chose. Un prénom dans le libellé ou un montant égal au
+ * versement prévu ne font que SUGGÉRER : l'opération attend alors une confirmation, jamais d'attribution silencieuse.
  */
-export function guessContributor(
+export function classifyContribution(
   label: string,
   amountCents: number,
   members: { uid: string; displayName: string }[],
   plannedCommon: Record<string, number>,
   memory: ContributionRules = {},
-): string | null {
-  const remembered = memory[merchantKey(label)]
-  if (remembered && members.some((m) => m.uid === remembered)) return remembered
-
+): ContributionClass {
   const words = new Set(fold(label).replace(/[^A-Z0-9 ]+/g, ' ').split(/\s+/))
   const byName = members.filter((m) => {
     const first = fold(m.displayName).replace(/[^A-Z0-9 ]+/g, ' ').trim().split(/\s+/)[0]
     return first && first.length >= 3 && words.has(first)
   })
-  if (byName.length === 1) return byName[0]!.uid
-
-  const byAmount = members.filter((m) => plannedCommon[m.uid] === amountCents && amountCents > 0)
-  return byAmount.length === 1 ? byAmount[0]!.uid : null
+  const remembered = memory[merchantKey(label)]
+  if (remembered && members.some((m) => m.uid === remembered)) {
+    // La règle retenue passe, sauf si le libellé cite une autre personne : mauvaise attribution à éviter.
+    if (byName.length === 0 || byName.some((m) => m.uid === remembered)) return { confirmed: remembered, suggested: [] }
+    return { confirmed: null, suggested: [remembered, ...byName.map((m) => m.uid)] }
+  }
+  const byAmount = amountCents > 0 ? members.filter((m) => plannedCommon[m.uid] === amountCents) : []
+  const suggested = [...new Set([...byName.map((m) => m.uid), ...(byName.length === 0 ? byAmount.map((m) => m.uid) : [])])]
+  return { confirmed: null, suggested }
 }

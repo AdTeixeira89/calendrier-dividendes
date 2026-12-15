@@ -29,7 +29,9 @@ export function IncomeFormSheet({ open, onClose, income, defaultDate }: IncomeFo
   const [type, setType] = useState<IncomeType>(income?.type ?? 'salary')
   const [label, setLabel] = useState(income?.label ?? '')
   const [memberId, setMemberId] = useState(income?.memberId ?? user.uid)
-  const [scope, setScope] = useState<Scope>(income ? (income.private ? 'personal' : 'shared') : 'personal')
+  const [chosenScope, setScope] = useState<Scope>(income ? (income.private ? 'personal' : 'shared') : 'personal')
+  // Un versement au budget commun est un transfert vers l'enveloppe du foyer : toujours partagé (l'autre membre doit le voir).
+  const scope: Scope = type === 'contribution' ? 'shared' : chosenScope
   const [frequency, setFrequency] = useState<IncomeFrequency>(income?.frequency ?? 'monthly')
   const [note, setNote] = useState(income?.note ?? '')
   const [error, setError] = useState<string | null>(null)
@@ -103,9 +105,9 @@ export function IncomeFormSheet({ open, onClose, income, defaultDate }: IncomeFo
         </div>
         <TextField label="Libellé (facultatif)" placeholder="Ex. Employeur, locataire…" maxLength={120} value={label} onChange={(e) => setLabel(e.target.value)} />
         <SegmentedControl label="Fréquence" value={frequency} onChange={setFrequency} options={FREQUENCIES.map((f) => ({ value: f, label: INCOME_FREQUENCY_LABELS[f] }))} />
-        <SegmentedControl label="Portée" value={scope} onChange={setScope} options={[{ value: 'personal', label: 'Privé (vous seul)' }, { value: 'shared', label: 'Partagé avec le foyer' }]} />
+        {type !== 'contribution' && <SegmentedControl label="Portée" value={scope} onChange={setScope} options={[{ value: 'personal', label: 'Privé (vous seul)' }, { value: 'shared', label: 'Partagé avec le foyer' }]} />}
         <p className="subtle" style={{ fontSize: 'var(--text-sm)' }}>
-          {scope === 'personal' ? 'Ce revenu reste privé : seul vous le voyez.' : 'Tous les membres du foyer verront ce revenu.'}
+          {type === 'contribution' ? 'Un versement au budget commun est un transfert vers l’enveloppe du foyer : il est partagé et ne compte pas dans vos revenus.' : scope === 'personal' ? 'Ce revenu reste privé : seul vous le voyez.' : 'Tous les membres du foyer verront ce revenu.'}
         </p>
         <TextArea label="Commentaire (facultatif)" maxLength={280} value={note} onChange={(e) => setNote(e.target.value)} />
         <Button type="submit" size="lg" block loading={loading}>

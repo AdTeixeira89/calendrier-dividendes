@@ -1,6 +1,7 @@
 import type { Cents } from '@/types'
 import type { Expense } from '@/types/expense'
 import type { Income } from '@/types/income'
+import { revenueOnly } from './revenue'
 
 export interface MonthlySummary {
   incomeCents: Cents
@@ -18,7 +19,8 @@ export function sumCents(items: { amountCents: Cents }[]): Cents {
 }
 
 export function summarizeMonth(expenses: Expense[], incomes: Income[]): MonthlySummary {
-  const incomeCents = sumCents(incomes)
+  // Revenus au sens propre : un versement au budget commun est un transfert, pas un revenu.
+  const incomeCents = sumCents(revenueOnly(incomes))
   const expenseCents = sumCents(expenses)
   const recurringCents = sumCents(expenses.filter((e) => e.kind === 'recurring'))
   const savingsCents = incomeCents - expenseCents

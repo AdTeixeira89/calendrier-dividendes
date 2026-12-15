@@ -55,8 +55,10 @@ export function BudgetSplitCard({ settings, split }: BudgetSplitCardProps) {
                     <span className="num">{eur(split.incomeCents)}</span>
                   </li>
                   <li className={styles.line}>
-                    <span>Versé au budget commun</span>
-                    <span className="num">{eur(split.commonCents)}</span>
+                    <span>Versé au budget commun (réel)</span>
+                    <span className="num">
+                      {eur(split.commonCents)} sur {eur(split.plannedCommonCents)} prévus
+                    </span>
                   </li>
                   <li className={styles.line}>
                     <span>Épargne</span>
@@ -84,7 +86,8 @@ export function BudgetSplitCard({ settings, split }: BudgetSplitCardProps) {
                 <ul className={styles.members}>
                   {split.members.map((m) => (
                     <li key={m.memberId} className="subtle">
-                      <strong style={{ color: 'var(--text)' }}>{members.find((x) => x.uid === m.memberId)?.displayName ?? 'Membre'}</strong> : versé {eur(m.commonCents)} · reste {eur(m.leftCents)} · épargne {eur(m.savingsCents)} · investi{' '}
+                      <strong style={{ color: 'var(--text)' }}>{members.find((x) => x.uid === m.memberId)?.displayName ?? 'Membre'}</strong> : versé {eur(m.commonCents)} sur {eur(m.plannedCents)}
+                      {m.remainingToPayCents > 0 && ` (reste à verser ${eur(m.remainingToPayCents)})`} · épargne prévue {eur(m.savingsCents)} · investi prévu{' '}
                       {eur(m.investCents)}
                     </li>
                   ))}

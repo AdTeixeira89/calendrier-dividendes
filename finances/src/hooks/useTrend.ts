@@ -5,6 +5,7 @@ import type { Expense, Income } from '@/types'
 import { expenseBudgetMonth, expenseFetchTimestampRange } from '@/utils/budgetMonth'
 import { lastMonths, monthKey, monthRange, type MonthKey as MonthKeyType } from '@/utils/month'
 import { commonExpenses } from '@/utils/spaces'
+import { revenueOnly } from '@/utils/revenue'
 import { useKeyedSnapshot } from './useKeyedSnapshot'
 
 export interface TrendPoint {
@@ -27,9 +28,10 @@ export function useTrend(householdId: string, month: MonthKeyType, count = 6): T
 
   if (expenses === undefined || incomes === undefined) return undefined
 
+  const revenues = revenueOnly(incomes)
   return months.map((m) => ({
     month: m,
-    incomeCents: incomes.filter((i) => monthKey(i.date.toDate()) === m).reduce((sum, i) => sum + i.amountCents, 0),
+    incomeCents: revenues.filter((i) => monthKey(i.date.toDate()) === m).reduce((sum, i) => sum + i.amountCents, 0),
     expenseCents: expenses.filter((e) => expenseBudgetMonth(e) === m).reduce((sum, e) => sum + e.amountCents, 0),
   }))
 }

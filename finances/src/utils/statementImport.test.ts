@@ -2,7 +2,7 @@ import { Timestamp } from 'firebase/firestore'
 import { describe, expect, it } from 'vitest'
 import type { Category } from '@/types'
 import type { StatementRow } from './bankStatement'
-import { buildHistoryIndex, cleanMerchant, guessContributor, guessIncomeType, guessPaymentMethod, isInternalTransfer, merchantKey, rememberBusiness, rememberCategories, rememberContributions, suggestCategory } from './categorize'
+import { buildHistoryIndex, cleanMerchant, classifyContribution, guessIncomeType, guessPaymentMethod, isInternalTransfer, merchantKey, rememberBusiness, rememberCategories, rememberContributions, suggestCategory } from './categorize'
 import { buildImportPreview } from './statementImport'
 
 const stamp = Timestamp.now()
@@ -152,35 +152,82 @@ describe('frais d’entreprise retenus à l’import', () => {
   })
 })
 
-describe('versements au budget commun', () => {
+describe('versements au budget commun : jamais d’attribution silencieuse', () => {
   const members = [
     { uid: 'adao', displayName: 'Adao' },
     { uid: 'angelique', displayName: 'Angélique' },
   ]
   const planned = { adao: 150000, angelique: 150000 }
 
-  it('reconnaît le prénom dans le libellé', () => {
-    expect(guessContributor('VIR M ADAO TEIXEIRA', 150000, members, {})).toBe('adao')
-    expect(guessContributor('VIR MME ANGELIQUE TEIXEIRA', 99000, members, {})).toBe('angelique')
+  it('un prénom dans le libellé SUGGÈRE la personne, sans l’attribuer', () => {
+    expect(classifyContribution('VIR M ADAO TEIXEIRA', 150000, members, {})).toEqual({ confirmed: null, suggested: ['adao'] })
+    expect(classifyContribution('VIR MME ANGELIQUE TEIXEIRA', 99000, members, {})).toEqual({ confirmed: null, suggested: ['angelique'] })
   })
 
-  it('ne devine pas au seul montant quand deux personnes versent la même somme', () => {
-    expect(guessContributor('VIR SEPA 0482', 150000, members, planned)).toBeNull()
-    expect(guessContributor('VIR SEPA 0482', 150000, members, { adao: 150000, angelique: 90000 })).toBe('adao')
+  it('un montant égal au plan de deux personnes ne désigne personne : les deux sont proposées', () => {
+    expect(classifyContribution('VIR SEPA 0482', 150000, members, planned)).toEqual({ confirmed: null, suggested: ['adao', 'angelique'] })
+    expect(classifyContribution('VIR SEPA 0482', 150000, members, { adao: 150000, angelique: 90000 })).toEqual({ confirmed: null, suggested: ['adao'] })
+    expect(classifyContribution('VIR SEPA 0482', 4200, members, planned)).toEqual({ confirmed: null, suggested: [] })
   })
 
-  it('applique en priorité ce qui a été indiqué à un import précédent', () => {
+  it('seule une règle confirmée par l’utilisateur attribue automatiquement', () => {
     const memory = rememberContributions([{ label: 'VIR SEPA 0482', memberId: 'angelique' }])
-    expect(guessContributor('VIR SEPA 0482', 150000, members, planned, memory)).toBe('angelique')
+    expect(classifyContribution('VIR SEPA 0482', 150000, members, planned, memory)).toEqual({ confirmed: 'angelique', suggested: [] })
     expect(rememberContributions([{ label: 'VIR SEPA 0482', memberId: null }], memory)).toEqual({})
   })
 
-  it('marque le revenu de l’aperçu avec la personne reconnue, à la date du relevé', () => {
-    const preview = buildImportPreview(
-      [row(2, 'VIR M ADAO TEIXEIRA', 150000), row(4, 'VIR MME ANGELIQUE TEIXEIRA', 150000), row(5, 'CARTE X1 CARREFOUR', -4200)],
-      { ...noHistory, members, plannedCommon: planned },
-    )
-    expect(preview.map((p) => p.contributorId)).toEqual(['adao', 'angelique', null])
-    expect(preview.map((p) => p.date.getDate())).toEqual([2, 4, 5])
+  it('mauvaise attribution évitée : la règle retenue est écartée si le libellé cite une autre personne', () => {
+    const memory = rememberContributions([{ label: 'VIR M ADAO TEIXEIRA', memberId: 'adao' }])
+    expect(classifyContribution('VIR M ADAO TEIXEIRA', 150000, members, planned, memory).confirmed).toBe('adao')
+    const wrong = { [merchantKey('VIR COMPTE COMMUN ANGELIQUE')]: 'adao' }
+    expect(classifyContribution('VIR COMPTE COMMUN ANGELIQUE', 150000, members, planned, wrong)).toEqual({ confirmed: null, suggested: ['adao', 'angelique'] })
+  })
+
+  it('aperçu : un versement non confirmé attend l’utilisateur, décoché, avec les personnes possibles', () => {
+    const preview = buildImportPreview([row(2, 'VIR M ADAO TEIXEIRA', 150000), row(5, 'CARTE X1 CARREFOUR', -4200)], { ...noHistory, members, plannedCommon: planned })
+    expect(preview[0]).toMatchObject({ contributorId: null, contributorSuggestions: ['adao'], flag: 'toConfirm', include: false })
+    expect(preview[1]).toMatchObject({ contributorSuggestions: [], flag: null, include: true })
+  })
+
+  it('aperçu : une règle confirmée importe le versement, à la date du relevé', () => {
+    const memory = rememberContributions([{ label: 'VIR M ADAO TEIXEIRA', memberId: 'adao' }])
+    const preview = buildImportPreview([row(2, 'VIR M ADAO TEIXEIRA', 150000)], { ...noHistory, members, plannedCommon: planned, contributions: memory })
+    expect(preview[0]).toMatchObject({ contributorId: 'adao', flag: null, include: true })
+    expect(preview[0]!.date.getDate()).toBe(2)
+  })
+})
+
+describe('les deux côtés d’un versement ne comptent qu’une fois', () => {
+  const members = [{ uid: 'adao', displayName: 'Adao' }]
+  const memory = rememberContributions([{ label: 'VIR M ADAO TEIXEIRA', memberId: 'adao' }])
+  const ctx = { ...noHistory, members, plannedCommon: {}, contributions: memory }
+
+  it('importer les deux relevés : le virement sortant n’est pas ajouté aux dépenses', () => {
+    const preview = buildImportPreview([row(2, 'VIR M ADAO TEIXEIRA', 150000), row(1, 'VIR SEPA VERS COMPTE COMMUN', -150000)], ctx)
+    const [credit, debit] = preview
+    expect(credit).toMatchObject({ kind: 'income', contributorId: 'adao', include: true })
+    expect(debit).toMatchObject({ kind: 'expense', flag: 'pairedTransfer', include: false })
+  })
+
+  it('un seul côté par versement : deux virements sortants identiques, un seul versement', () => {
+    const preview = buildImportPreview([row(2, 'VIR M ADAO TEIXEIRA', 150000), row(1, 'VIR VERS COMMUN', -150000), row(2, 'VIR VERS COMMUN', -150000)], ctx)
+    expect(preview.filter((p) => p.flag === 'pairedTransfer')).toHaveLength(1)
+  })
+
+  it('le côté sortant arrivant après un versement déjà enregistré est ignoré', () => {
+    const existing = [{ id: 'old', amountCents: 150000, date: Timestamp.fromDate(new Date(2026, 9, 3, 12)), type: 'contribution' as const }]
+    const preview = buildImportPreview([row(2, 'VIR SEPA VERS COMPTE COMMUN', -150000)], { ...noHistory, incomes: existing as never, members })
+    expect(preview[0]).toMatchObject({ flag: 'pairedTransfer', include: false })
+  })
+
+  it('un montant égal sans libellé de virement n’est pas pris pour l’autre côté (une vraie dépense reste importée)', () => {
+    const preview = buildImportPreview([row(2, 'VIR M ADAO TEIXEIRA', 150000), row(2, 'CARTE X1 GARAGE MARTIN', -150000)], ctx)
+    expect(preview[1]).toMatchObject({ flag: null, include: true })
+  })
+
+  it('un versement déjà compté en dépense est signalé', () => {
+    const existing = [{ id: 'dep1', amountCents: 150000, date: Timestamp.fromDate(new Date(2026, 9, 1, 12)), merchant: 'Vir Vers Compte Commun', categoryId: 'autres', categoryPending: false }]
+    const preview = buildImportPreview([row(2, 'VIR M ADAO TEIXEIRA', 150000)], { ...noHistory, expenses: existing, members, plannedCommon: {}, contributions: memory })
+    expect(preview[0]!.pairedExpenseId).toBe('dep1')
   })
 })

@@ -7,6 +7,7 @@ import {
   FileText,
   Home,
   Landmark,
+  Scale,
   PiggyBank,
   Receipt,
   Settings,
@@ -32,6 +33,7 @@ export const PRIMARY_NAV: NavItem[] = [
 
 /** Menu secondaire (page « Plus » sur mobile, rail latéral sur desktop). */
 export const SECONDARY_NAV: NavItem[] = [
+  { to: '/enveloppe', label: 'Enveloppe commune', icon: Scale },
   { to: '/patrimoine', label: 'Patrimoine', icon: Landmark },
   { to: '/ia', label: 'IA Finance', icon: Bot },
   { to: '/foyer', label: 'Foyer & membres', icon: Users },
