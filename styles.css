@@ -734,3 +734,25 @@ html[data-nav="top"] .sidebar{box-sizing:border-box}
 /* lisibilité : sous-titres et textes secondaires toujours en jetons contrastés (jamais de gris fixe sur fond coloré) */
 .sub,.hint,.page-head .sub,.hero .sub{color:var(--muted)}
 @media (max-width:640px){ .topbar{flex-wrap:wrap;row-gap:8px} .topbar #syncChipTop{order:5} .topbar #acctSel{order:10;flex:1 1 100%;max-width:none;min-width:0} }
+
+/* ---- Paramètres : une ligne par réglage, rubrique Avancé repliée ---- */
+.set-line{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:9px 0;border-bottom:1px solid var(--border)}
+.set-line.hide{display:none}
+.set-txt{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.set-txt label{font-size:14px;font-weight:600;color:var(--text)}
+.set-ctl{flex:none;max-width:55%}
+.set-ctl select,.set-ctl .btn{max-width:100%}
+.set-sep{height:1px;background:var(--border);margin:14px 0 4px}
+.acc-row{display:flex;gap:10px;align-items:center;padding:6px 0}
+.acc-row input[type=text]{flex:1;min-width:0}
+.acc-row .muted{white-space:nowrap;font-size:12.5px}
+#sAdv>summary{cursor:pointer;color:var(--muted);font-size:13.5px;padding:4px 0}
+#sAdv[open]>summary{margin-bottom:6px}
+.adv-h{font-size:12.5px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:16px 0 8px}
+.adv-h:first-child{margin-top:4px}
+@media (max-width:640px){
+  .set-line{flex-direction:column;align-items:stretch;gap:6px}
+  .set-ctl{max-width:none}
+  .set-ctl select{width:100%}
+}
+.settings-sec h3+.btn-row{margin-top:10px}

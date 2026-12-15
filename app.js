@@ -672,7 +672,7 @@ function resolveTheme(s) {
   return window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 function applyAppearance() {
-  const h = document.documentElement, st = state.settings, t = st.theme || 'auto', b = st.bg || 'aurore', pal = PALETTES.some((x) => x[0] === st.palette) ? st.palette : 'emeraude';
+  const h = document.documentElement, st = state.settings, t = st.theme || 'auto', b = 'aurore', pal = PALETTES.some((x) => x[0] === st.palette) ? st.palette : 'emeraude';
   h.setAttribute('data-theme', resolveTheme(st)); h.setAttribute('data-palette', pal);
   h.setAttribute('data-bg', b);
   const nv = ['top', 'side', 'menu'].indexOf(st.navLayout) >= 0 ? st.navLayout : 'top'; h.setAttribute('data-nav', nv);

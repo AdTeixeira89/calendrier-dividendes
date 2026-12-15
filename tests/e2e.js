@@ -489,8 +489,8 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     await p.evaluate(() => { undoLastImport(); }); await p.waitForSelector('#cdYes'); await p.click('#cdYes'); await p.waitForTimeout(500); s = await storeOf(p); eq([(s.corp || []).length, s.transactions.filter((t) => t.splitPair).length], [0, 0], 'annulation : état d\'avant restauré'); eq(p.errors, [], 'aucune erreur JS');
   });
 
-  await test('rappel du plan d\'épargne : réglage dans Paramètres, notification dans la cloche avec bouton « Importer un relevé », aucun achat créé', async () => {
-    const p = await device({ guest: true, seed: SEED(0), viewport: { width: 1100, height: 1000 } }); await p.open(); await p.evaluate(() => go('settings')); await p.waitForSelector('#sDcaOn');
+  await test('rappel du plan d\'épargne : réglage dans Portefeuille, notification dans la cloche avec bouton « Importer un relevé », aucun achat créé', async () => {
+    const p = await device({ guest: true, seed: SEED(0), viewport: { width: 1100, height: 1000 } }); await p.open(); await p.evaluate(() => go('portfolio')); await p.waitForSelector('#sDcaOn');
     await p.check('#sDcaOn'); await p.fill('#sDcaDays', '1'); await p.dispatchEvent('#sDcaDays', 'change'); await p.waitForTimeout(500); let s = await storeOf(p); eq([s.settings.dca.on, s.settings.dca.days], [true, [1]], 'réglage enregistré');
     await p.evaluate(() => { collectGlobalNotices(); }); await p.waitForTimeout(400); const tx = await bellOpen(p); ok(/Plan d'épargne/i.test(tx) && /Importer un relevé/i.test(tx), 'notification dans la cloche : ' + tx.slice(0, 200)); await bellClose(p);
     s = await storeOf(p); eq(s.transactions.length, 0, 'aucun achat créé'); eq(p.errors, [], 'aucune erreur JS');
@@ -573,7 +573,7 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
 
   await test('paramètres : test du relais, devise d\'affichage, export JSON (sans secret), restauration', async () => {
     const seed = SEED(3); seed.holdings[0].currency = 'USD'; const p = await device({ guest: true, seed }); await p.open(); await p.evaluate(() => go('settings')); await p.waitForTimeout(200);
-    await p.click('#sTest'); await p.waitForFunction(() => document.querySelector('#sRelayMsg').textContent.includes('Relais OK'), null, { timeout: 5000 });
+    await p.evaluate(() => { const d = document.querySelector('#sAdv'); if (d) d.open = true; }); await p.click('#sTest'); await p.waitForFunction(() => document.querySelector('#sRelayMsg').textContent.includes('Relais OK'), null, { timeout: 5000 });
     await p.selectOption('#sBase', 'USD'); await p.waitForTimeout(250); eq(await p.evaluate(() => state.settings.baseCurrency), 'USD', 'devise de base');
     ok(await p.evaluate(() => convert(120, 'EUR')) === 144, 'conversion EUR→USD au taux BCE (1,2)');
     const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#sExport')]); const txt = fs.readFileSync(await dl.path(), 'utf-8'); const j = JSON.parse(txt);
@@ -619,15 +619,16 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
 
   await test('apparence : mode clair/sombre/auto et thèmes de fond appliqués, mémorisés, sans clignotement au rechargement', async () => {
     const p = await device({ guest: true, seed: SEED(2) }); await p.open(); await p.evaluate(() => go('settings')); await p.waitForTimeout(200);
-    eq(await p.evaluate(() => document.documentElement.getAttribute('data-bg')), 'aurore', 'thème par défaut : Aurore');
+    eq(await p.evaluate(() => document.documentElement.getAttribute('data-bg')), 'aurore', 'décor par défaut : selon le thème');
     await p.selectOption('#sTheme', 'dark'); eq(await p.evaluate(() => document.documentElement.getAttribute('data-theme')), 'dark', 'mode sombre');
-    await p.click('#sBg [data-bg=saphir]'); eq(await p.evaluate(() => document.documentElement.getAttribute('data-bg')), 'saphir', 'fond Saphir');
+    eq(await p.locator('#sBg').count(), 0, 'plus de choix de fond de page (remplacé par les 4 thèmes)');
     const bg = await p.evaluate(() => getComputedStyle(document.body).getPropertyValue('--bg') || getComputedStyle(document.documentElement).getPropertyValue('--bg')); ok(bg.trim().toLowerCase() === '#08130e', 'variables sombres appliquées (Émeraude Pure, nuit) : ' + bg);
-    await p.waitForTimeout(300); const s = await storeOf(p); eq([s.settings.theme, s.settings.bg], ['dark', 'saphir'], 'enregistré dans les paramètres (donc synchronisé avec le compte)');
+    await p.waitForTimeout(300); const s = await storeOf(p); eq(s.settings.theme, 'dark', 'enregistré dans les paramètres (donc synchronisé avec le compte)');
     await p.goto(BASE + '/index.html', { waitUntil: 'commit' }); await p.waitForFunction(() => document.documentElement.hasAttribute('data-bg'), null, { timeout: 3000 });
-    eq(await p.evaluate(() => [document.documentElement.getAttribute('data-theme'), document.documentElement.getAttribute('data-bg')]), ['dark', 'saphir'], 'appliqué dès le chargement (script d\'amorçage)');
-    await p.waitForTimeout(700); await p.evaluate(() => go('settings')); await p.click('#sBg [data-bg=aucun]'); await p.selectOption('#sTheme', 'auto');
-    eq(await p.evaluate(() => [document.documentElement.getAttribute('data-theme'), getComputedStyle(document.body, '::before').display]), ['light', 'none'], 'auto (appareil clair) + fond sobre : aucun décor');
+    eq(await p.evaluate(() => [document.documentElement.getAttribute('data-theme'), document.documentElement.getAttribute('data-bg')]), ['dark', 'aurore'], 'appliqué dès le chargement (script d\'amorçage)');
+    await p.waitForTimeout(700); await p.evaluate(() => go('settings')); await p.selectOption('#sTheme', 'auto');
+    eq(await p.evaluate(() => document.documentElement.getAttribute('data-theme')), 'light', 'auto (appareil clair)');
+    await p.evaluate(() => { state.settings.bg = 'saphir'; applyAppearance(); }); eq(await p.evaluate(() => document.documentElement.getAttribute('data-bg')), 'aurore', 'un ancien fond enregistré (Saphir…) est ignoré : les 4 thèmes le remplacent');
     eq(p.errors, [], 'aucune erreur JS');
   });
 
@@ -1759,11 +1760,11 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     const links = await p.evaluate(() => Array.from(document.querySelectorAll('.sidebar .nav-link')).map((b) => Math.round(b.getBoundingClientRect().y))); ok(links.length >= 5 && links.every((y) => Math.abs(y - links[0]) <= 2), 'entrées du menu alignées sur une ligne : ' + JSON.stringify(links));
     await p.click('.sidebar [data-go="portfolio"]'); await p.waitForTimeout(300); ok(/portefeuille/i.test(await p.evaluate(() => location.hash)) || (await p.locator('#page h1').first().innerText()).length > 0, 'la navigation fonctionne');
     // menu à cliquer
-    await p.evaluate(() => go('settings')); await p.waitForSelector('#sNav'); await p.selectOption('#sNav', 'menu'); await p.waitForTimeout(300);
+    await p.evaluate(() => go('settings')); await p.waitForSelector('#sNav', { state: 'attached' }); await p.evaluate(() => { const d = document.querySelector('#sAdv'); if (d) d.open = true; }); await p.selectOption('#sNav', 'menu'); await p.waitForTimeout(300);
     eq(await p.evaluate(() => document.documentElement.getAttribute('data-nav')), 'menu'); sb = await box('.sidebar'); ok(sb.x + sb.w <= 2, 'menu replié hors de l\'écran : ' + JSON.stringify(sb)); ok((await box('.nav-burger')).vis, 'bouton ☰ visible'); pg = await box('#page'); ok(pg.w >= 1230, 'pages en pleine largeur : ' + JSON.stringify(pg));
     await p.click('#navBurger'); await p.waitForTimeout(350); sb = await box('.sidebar'); ok(sb.x >= 0 && sb.w > 200, 'menu ouvert : ' + JSON.stringify(sb)); await p.click('.sidebar [data-go="home"]'); await p.waitForTimeout(400); sb = await box('.sidebar'); ok(sb.x + sb.w <= 2, 'menu refermé après le choix');
     // colonne à gauche (classique)
-    await p.evaluate(() => go('settings')); await p.waitForSelector('#sNav'); await p.selectOption('#sNav', 'side'); await p.waitForTimeout(300);
+    await p.evaluate(() => go('settings')); await p.waitForSelector('#sNav', { state: 'attached' }); await p.evaluate(() => { const d = document.querySelector('#sAdv'); if (d) d.open = true; }); await p.selectOption('#sNav', 'side'); await p.waitForTimeout(300);
     sb = await box('.sidebar'); ok(sb.x === 0 && sb.w >= 200 && sb.w <= 260 && sb.h >= 800, 'colonne à gauche classique : ' + JSON.stringify(sb)); ok(!(await box('.nav-burger')).vis, 'pas de bouton ☰');
     const st = await storeOf(p); eq(st.settings.navLayout, 'side', 'choix enregistré'); eq(await p.evaluate(() => JSON.parse(localStorage.getItem('dca_look')).nav), 'side', 'copie locale pour le démarrage sans clignotement');
     // téléphone : barre d'onglets en bas, inchangé
@@ -1995,7 +1996,7 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     let commits = 0; const orig = fsOps.commit; fsOps.commit = (ops) => { commits++; return orig(ops); };
     const before = await snap();
     try {
-      await p.evaluate(() => go('settings')); await p.waitForSelector('#sAudit'); await p.click('#sAudit'); await p.waitForSelector('.stat-chip');
+      await p.evaluate(() => go('settings')); await p.waitForSelector('#sAudit', { state: 'attached' }); await p.evaluate(() => { const d = document.querySelector('#sAdv'); if (d) d.open = true; }); await p.click('#sAudit'); await p.waitForSelector('.stat-chip');
       const txt = (await p.locator('.modal').innerText()).replace(/\s+/g, ' ');
       ok(/Rapport en lecture seule/i.test(txt) && /Rien n'est modifié/i.test(txt), 'bandeau de lecture seule');
       const chips = await p.locator('.stat-chip b').allInnerTexts(); eq(chips.slice(0, 4), ['4', '1', '1', '2'], 'positions 4 / cohérentes 1 / sans opérations 1 / divergentes 2');
@@ -2382,14 +2383,46 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     await p.evaluate(() => { collectGlobalNotices(); }); await p.waitForTimeout(400);
     const n = await p.evaluate(() => Notify.pending().filter((x) => x.id === 'mkt:manual').map((x) => x.title + ' | ' + x.body)); eq(n.length, 1, 'un rappel'); ok(/Manuel a/.test(n[0]) && !/Manuel b/.test(n[0]), 'seul le cours de plus de 30 jours est signalé : ' + n[0].slice(0, 160));
   });
-  await test('liquidités par portefeuille : saisie discrète dans les réglages, versement mensuel, case « compter dans la valeur » → valeur de l\'accueil avec ou sans liquidités', async () => {
+  await test('réglages : 7 rubriques dans l\'ordre, Avancé replié, liquidités / plan d\'épargne / fonds / menu sortis des rubriques courantes, comptes gérables sur place, devises réduites, aucun débordement (mobile et ordinateur, jour et nuit)', async () => {
+    const seed = SEED(2); seed.holdings[0].currency = 'HKD';
+    for (const vp of [{ width: 390, height: 800, mobile: true }, { width: 1280, height: 900 }]) {
+      const p = await device({ guest: true, seed, viewport: { width: vp.width, height: vp.height }, mobile: !!vp.mobile }); await p.open(); await p.evaluate(() => go('settings')); await p.waitForSelector('.settings-sec');
+      eq(await p.locator('.settings-sec > h3').allInnerTexts(), ['Apparence', 'Affichage', 'Mes comptes', 'Données', 'Rappels de dividendes', 'Compte et sécurité', 'Avancé'], 'rubriques dans l\'ordre demandé');
+      eq(await p.evaluate(() => document.querySelector('#sAdv').open), false, 'Avancé replié par défaut'); ok(!(await p.locator('#sRelay').isVisible()), 'le relais n\'est pas visible tant qu\'Avancé est replié');
+      for (const sel of ['#sBg', '.cash-det', '#sDcaOn', '#sDcaDays']) eq(await p.locator('#page ' + sel).count(), 0, sel + ' n\'est plus dans les réglages');
+      const secOf = async (id) => p.evaluate((i) => { const e = document.getElementById(i); const h = e && e.closest('.settings-sec'); return h ? h.querySelector('h3').textContent : null; }, id);
+      eq([await secOf('sPal'), await secOf('sTheme'), await secOf('sBase'), await secOf('sMode'), await secOf('sLogos'), await secOf('sHide'), await secOf('sExport'), await secOf('sImport'), await secOf('sImportStmt'), await secOf('sRefresh'), await secOf('nEnable'), await secOf('nIcs'), await secOf('sPin'), await secOf('sMarPru'), await secOf('sRelay'), await secOf('sAudit')],
+        ['Apparence', 'Apparence', 'Affichage', 'Affichage', 'Affichage', 'Affichage', 'Données', 'Données', 'Données', 'Données', 'Rappels de dividendes', 'Rappels de dividendes', 'Compte et sécurité', 'Avancé', 'Avancé', 'Avancé'], 'chaque réglage dans sa rubrique');
+      ok(/pas chiffr/i.test(await p.locator('.settings-sec', { hasText: 'Exporter une sauvegarde' }).first().innerText()), 'avertissement : la sauvegarde n\'est pas chiffrée');
+      eq(await p.locator('#sPal [data-pal]').count(), 4, '4 thèmes'); eq(await p.locator('#sTheme option').allInnerTexts(), ['Automatique', 'Jour', 'Nuit']);
+      // devises : EUR + celles des portefeuilles (HKD) + quelques grandes ; pas la longue liste
+      const cur = await p.locator('#sBase option').allInnerTexts(); ok(cur.includes('EUR') && cur.includes('HKD') && cur.includes('USD') && cur.length <= 9, 'devises : ' + cur.join(','));
+      // comptes : liste, ajout, renommage, suppression sans quitter les réglages
+      const n0 = await p.locator('#sAccList .acc-row').count(); ok(n0 >= 1, 'liste des portefeuilles');
+      await p.fill('#sAccNew', 'CTO test'); await p.click('#sAccAdd'); await p.waitForTimeout(250); eq(await p.locator('#sAccList .acc-row').count(), n0 + 1, 'portefeuille ajouté');
+      await p.locator('#sAccList .acc-row').last().locator('input').fill('Renommé'); await p.locator('#sAccList .acc-row').last().locator('input').dispatchEvent('change'); await p.waitForTimeout(250);
+      eq((await storeOf(p)).accounts.map((a) => a.name).pop(), 'Renommé', 'portefeuille renommé');
+      await p.locator('#sAccList .acc-row').last().locator('[data-del]').click(); await p.waitForSelector('#cdYes'); await p.click('#cdYes'); await p.waitForTimeout(300); eq(await p.locator('#sAccList .acc-row').count(), n0, 'portefeuille supprimé');
+      // liquidités / plan d'épargne : dans Portefeuille
+      await p.evaluate(() => go('portfolio')); await p.waitForSelector('.cash-det'); ok(await p.locator('#sDcaOn').count() === 1, 'plan d\'épargne dans Portefeuille');
+      for (const mode of ['light', 'dark']) {
+        await p.evaluate((m) => { state.settings.theme = m; applyAppearance(); go('settings'); document.querySelector('#sAdv').open = true; }, mode); await p.waitForTimeout(150);
+        const o = await p.evaluate(() => { const h = document.documentElement; const w = [], vw = h.clientWidth; document.querySelectorAll('#page .settings-sec *').forEach((e) => { const r = e.getBoundingClientRect(); if (r.width && r.right > vw + 1) w.push(e.tagName + '#' + e.id + '.' + e.className); }); return { over: h.scrollWidth - h.clientWidth, w: w.slice(0, 4) }; });
+        ok(o.over <= 1 && !o.w.length, 'aucun débordement (' + vp.width + ' px, ' + mode + ') : ' + JSON.stringify(o));
+        if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/reglages-' + vp.width + '-' + mode + '.png', fullPage: true });
+      }
+      eq(p.errors, [], 'aucune erreur JS (' + vp.width + ')');
+    }
+  });
+
+  await test('liquidités par portefeuille : saisie discrète dans Portefeuille, versement mensuel, case « compter dans la valeur » → valeur de l\'accueil avec ou sans liquidités', async () => {
     const seed = SEED(0); seed.holdings = [{ id: 'k', ticker: 'KO', displayTicker: 'KO', name: 'Coca', type: 'stock', instrumentType: 'EQUITY', currency: 'EUR', quantity: 10, avgCost: 50, price: 100, account: 'main', logo: null, source: 'manual', addedAt: '2025-01-01', dividend: { none: true } }];
     const p = await device({ guest: true, seed, viewport: { width: 1000, height: 1100 } }); await p.open(); await p.waitForTimeout(400);
     const hero = async () => (await p.locator('.hero-val').innerText()).replace(/[\s\u202f\u00a0]/g, ''); ok(/^1000/.test(await hero()), 'valeur sans liquidités : ' + await hero());
-    await p.evaluate(() => go('settings')); await p.waitForSelector('.cash-det'); await p.click('.cash-det summary'); await p.fill('.cash-row .cs-amt', '1500'); await p.fill('.cash-row .cs-mo', '200'); await p.dispatchEvent('.cash-row .cs-mo', 'change'); await p.waitForTimeout(500);
+    await p.evaluate(() => go('portfolio')); await p.waitForSelector('.cash-det'); await p.click('.cash-det summary'); await p.fill('.cash-row .cs-amt', '1500'); await p.fill('.cash-row .cs-mo', '200'); await p.dispatchEvent('.cash-row .cs-mo', 'change'); await p.waitForTimeout(500);
     let s = await storeOf(p); const c = s.accounts[0].cash; eq([c.amount, c.monthly, c.include], [1500, 200, false], 'liquidités et versement mensuel enregistrés, case non cochée par défaut');
     await p.evaluate(() => go('home')); await p.waitForTimeout(300); ok(/^1000/.test(await hero()) && /hors de la valeur/.test(await p.locator('.hero-ind .ind:nth-child(2)').getAttribute('data-tip')), 'case non cochée : valeur inchangée, liquidités signalées à part');
-    await p.evaluate(() => go('settings')); await p.waitForSelector('.cash-row .cs-inc'); await p.check('.cash-row .cs-inc'); await p.evaluate(() => go('home')); await p.waitForTimeout(300);
+    await p.evaluate(() => go('portfolio')); await p.waitForSelector('.cash-row .cs-inc'); await p.check('.cash-row .cs-inc'); await p.evaluate(() => go('home')); await p.waitForTimeout(300);
     ok(/^2500/.test(await hero()) && /comptées dans la valeur/.test(await p.locator('.hero-ind .ind:nth-child(2)').getAttribute('data-tip')), 'case cochée : 1 000 + 1 500 = 2 500 € : ' + await hero());
   });
   await test('liquidités : le versement mensuel s\'ajoute au jour choisi, un achat saisi (prix × quantité + frais) est déduit du solde, une vente (produit net) et un dividende reçu y sont ajoutés, supprimer l\'achat rend les liquidités, solde jamais négatif', async () => {
@@ -2399,7 +2432,7 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     const p = await device({ guest: true, seed, viewport: { width: 1000, height: 1100 } }); await p.open(); await p.waitForTimeout(400);
     const bal = () => p.evaluate(() => { const b = Engine.cashBalance(state, state.accounts[0], todayISO()); return [b.depositsN, b.amount, b.spent]; });
     let [n, amount, spent] = await bal(); ok(n >= 2 && n <= 3, 'versements du 4 de chaque mois comptés depuis la saisie : ' + n); eq(amount, 1000 + 500 * n, 'solde = 1 000 + versements'); eq(spent, 0);
-    await p.evaluate(() => go('settings')); await p.waitForSelector('.cash-det[open]');           // déjà ouvert : des liquidités sont suivies
+    await p.evaluate(() => go('portfolio')); await p.waitForSelector('.cash-det[open]');           // déjà ouvert : des liquidités sont suivies
     eq(await p.inputValue('.cash-row .cs-amt'), String(1000 + 500 * n), 'le champ affiche le solde calculé'); ok(/prochain versement/.test(await p.locator('.cash-row').innerText()), 'prochain versement indiqué : ' + (await p.locator('.cash-row').innerText()).replace(/\n/g, ' | '));
     await p.evaluate(() => { openBuysModal('k'); }); await p.waitForSelector('#byAdd');
     await p.fill('#byDate', await p.evaluate(() => todayISO())); await p.fill('#byQty', '2'); await p.fill('#byPrice', '50'); await p.fill('#byFees', '1,5'); await p.click('#byAdd'); await p.waitForTimeout(500);

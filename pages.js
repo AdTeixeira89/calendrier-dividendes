@@ -295,10 +295,45 @@ function drawSelPerf(host) {
     '<div class="seg" id="selPerSeg" role="group" aria-label="Période de la sélection" style="margin:2px 0 4px">' + HOME_PERIODS.map((q) => '<button type="button" data-sper="' + q[0] + '" class="' + (per === q[0] ? 'on' : '') + '">' + q[1] + '</button>').join('') + '</div>' + pf.html.replace('<div class="perf-strip"', '<div class="perf-strip" style="border-top:0;padding-top:4px"') + '</section>';
   $$('#selPerSeg [data-sper]', box).forEach((b) => b.onclick = () => { view.port.selPer = Number(b.dataset.sper); drawSelPerf(host); });
 }
+/* Liquidités par portefeuille et rappel du plan d'épargne : saisies sorties des Paramètres, placées ici, là où l'on consulte le portefeuille. */
+function cashPlanHtml() {
+  const bc = baseCur();
+  const cashRows = state.accounts.map((a) => {
+    const c = a.cash || {}, bal = Engine.cashBalance(state, a, todayISO()), shown = bal.amount > 0 ? String(bal.amount).replace('.', ',') : '';
+    const detail = bal.base > 0 || bal.deposits > 0 || bal.spent > 0 || bal.received > 0 || bal.divs > 0 ? 'Solde calculé : ' + fmtMoney(bal.base, bc) + ' saisis' + (c.asOf ? ' le ' + esc(fmtDate(c.asOf)) : '') + (bal.depositsN ? ' + ' + bal.depositsN + ' versement(s) = ' + fmtMoney(bal.deposits, bc) : '') + (bal.receivedN ? ' + ' + bal.receivedN + ' vente(s) = ' + fmtMoney(bal.received, bc) : '') + (bal.divsN ? ' + ' + bal.divsN + ' dividende(s) = ' + fmtMoney(bal.divs, bc) : '') + (bal.spentN ? ' − ' + bal.spentN + ' achat(s) = ' + fmtMoney(bal.spent, bc) : '') + (bal.short > 0 ? ' · <b>solde insuffisant : manque ' + fmtMoney(bal.short, bc) + '</b>' : '') : '';
+    return '<div class="cash-row" data-acc="' + esc(a.id) + '" style="margin:0 0 14px"><div class="lbl-s" style="margin-bottom:6px"><b>' + esc(a.name) + '</b></div>' +
+    '<div class="row2">' + fld('Liquidités actuelles (' + esc(bc) + ')', '<input type="text" inputmode="decimal" class="cs-amt" value="' + esc(shown) + '" data-shown="' + esc(shown) + '" placeholder="0">', detail || (c.asOf ? 'saisi le ' + esc(fmtDate(c.asOf)) : ''), '') + fld('Versement automatique par mois (' + esc(bc) + ')', '<input type="text" inputmode="decimal" class="cs-mo" value="' + esc(c.monthly > 0 ? String(c.monthly).replace('.', ',') : '') + '" placeholder="0">', c.monthly > 0 ? '= ' + esc(fmtMoney(c.monthly * 12, bc, { d: 0 })) + ' par an' : '', '') + '</div>' +
+    '<div class="row2">' + fld('Jour du versement (dans le mois)', '<input type="text" inputmode="numeric" class="cs-day" value="' + esc(c.monthlyDay > 0 ? String(c.monthlyDay) : '') + '" placeholder="1">', c.monthly > 0 ? (bal.next ? 'prochain versement : ' + esc(fmtDate(bal.next)) : '') : 'ex. 4 = le 4 de chaque mois', '') + '<div></div></div>' +
+    '<label class="chk"><input type="checkbox" class="cs-inc"' + (c.include === true ? ' checked' : '') + '><span>Compter ces liquidités dans la valeur du portefeuille</span></label></div>'; }).join('');
+  const cash = '<details class="cash-det"' + (state.accounts.some((a) => a.cash && (a.cash.amount > 0 || a.cash.monthly > 0)) ? ' open' : '') + '><summary class="muted" style="cursor:pointer">Liquidités et versements mensuels (facultatif)</summary><div style="margin-top:10px"><div class="hint" style="margin-bottom:10px">Indiquez les liquidités (espèces) de chaque portefeuille et, si vous en avez un, le versement mensuel et son jour : le montant est <b>ajouté automatiquement</b> chaque mois (à partir de la saisie, sans rattrapage), et chaque <b>achat saisi dans l\'application</b> (prix × quantité + frais) est <b>déduit</b> du solde ; le produit net de chaque <b>vente</b> et de chaque <b>dividende reçu</b> saisi y est <b>ajouté</b>. Les liquidités ne comptent <b>jamais</b> dans la plus-value ni dans la performance ; seulement, si la case est cochée, dans la valeur du portefeuille affichée sur l\'accueil.</div>' + cashRows + '</div></details>';
+  const dca = state.settings.dca || {}, dcaBox = '<label class="chk"><input type="checkbox" id="sDcaOn"' + (dca.on ? ' checked' : '') + '><span>Me rappeler d\'importer mon relevé après chaque exécution de mon plan d\'épargne</span></label>' +
+    fld('Jours du mois des exécutions', '<input type="text" inputmode="numeric" id="sDcaDays" value="' + esc((dca.days || [2, 16]).join(', ')) + '" placeholder="2, 16">', 'Ex. « 2, 16 » : le 2 et le 16 de chaque mois. Le rappel apparaît dans la cloche le lendemain si les achats ne sont pas encore importés. Rien n\'est créé automatiquement.', 'sDcaDays');
+  return '<section class="card settings-sec cash-plan" style="margin-top:18px"><h3>Liquidités</h3>' + cash + '</section>' +
+    '<section class="card settings-sec"><h3>Plan d\'épargne</h3><div class="sub">Rappel d\'import (Trade Republic…).</div>' + dcaBox + '</section>';
+}
+function wireCashPlan(host) {
+  { const saveDca = () => { const days = ($('#sDcaDays', host).value || '').split(/[^0-9]+/).map(Number).filter((x) => x >= 1 && x <= 28); state.settings.dca = { on: $('#sDcaOn', host).checked, days: Array.from(new Set(days)).sort((a, b) => a - b) }; saveState(); collectGlobalNotices(); };
+    ['sDcaOn', 'sDcaDays'].forEach((id) => { const e = $('#' + id, host); if (e) e.addEventListener('change', saveDca); }); }
+  $$('.cash-row', host).forEach((row) => {
+    const a = state.accounts.find((x) => x.id === row.dataset.acc); if (!a) return;
+    const save = () => {
+      const amt = numOrNull($('.cs-amt', row).value), mo = numOrNull($('.cs-mo', row).value), inc = $('.cs-inc', row).checked, dd = numOrNull($('.cs-day', row).value);
+      const day = dd > 0 ? Math.min(31, Math.max(1, Math.round(dd))) : null, prev = a.cash || {}, shown = numOrNull($('.cs-amt', row).dataset.shown);
+      const amtSame = (amt || 0) === (shown || 0);             // montant non modifié : c'est le solde calculé affiché, la base de calcul ne change pas
+      const nc = { amount: amtSame ? (prev.amount > 0 ? prev.amount : null) : (amt > 0 ? amt : null), monthly: mo > 0 ? mo : null, monthlyDay: mo > 0 ? day : null, include: inc,
+        asOf: amtSame ? (prev.asOf || null) : (amt > 0 ? todayISO() : null), asOfAt: amtSame ? (prev.asOfAt || null) : (amt > 0 ? new Date().toISOString() : null),
+        monthlyFrom: mo > 0 ? (prev.monthly === mo && (prev.monthlyDay || null) === day && prev.monthlyFrom ? prev.monthlyFrom : todayISO()) : null };
+      Object.keys(nc).forEach((k) => { if (nc[k] === null) delete nc[k]; }); a.cash = nc;
+      if (!(nc.amount > 0) && !(nc.monthly > 0)) delete a.cash; saveState();      // pas de réaffichage de la page : la saisie du champ suivant continue sans interruption
+    };
+    $$('input', row).forEach((i) => i.addEventListener('change', save));
+  });
+}
+
 function renderPortfolio(host) {
   if (view.port.tab === 'ops') return renderOperations(host);
   if (view.port.tab === 'closed') return renderClosed(host);
-  if (!state.holdings.length && !(state.archive || []).length && !state.transactions.length) { host.innerHTML = pageHead('Mon portefeuille', 'Vos actifs, quantités et prix de revient') + emptyPortfolio(); wireDo(host); return; }
+  if (!state.holdings.length && !(state.archive || []).length && !state.transactions.length) { host.innerHTML = pageHead('Mon portefeuille', 'Vos actifs, quantités et prix de revient') + emptyPortfolio() + cashPlanHtml(); wireDo(host); wireCashPlan(host); return; }
   scanMemoClear();
   // une seule fois : la colonne « Note /10 » est ajoutée aux colonnes déjà choisies par l'utilisateur (elle reste masquable ensuite)
   if (!state.settings.scoreColAdded) { const pf = (state.settings.columns || {}).portfolio; if (Array.isArray(pf) && pf.indexOf('score') < 0) pf.splice(Math.max(0, pf.indexOf('value')) + 1, 0, 'score'); state.settings.scoreColAdded = true; saveState(); }
@@ -328,13 +363,13 @@ function renderPortfolio(host) {
     '<div class="toolbar">' + portTabsHtml() + '<input type="search" id="pq" placeholder="Rechercher un actif, un ticker, un ISIN…" value="' + esc(view.port.q) + '">' +
     '<select id="pt" aria-label="Type"><option value="all">Tous les types</option>' + Object.keys(Engine.TYPES).map((k) => '<option value="' + k + '" ' + (view.port.type === k ? 'selected' : '') + '>' + Engine.TYPES[k] + '</option>').join('') + '</select>' +
     '<select id="pd" aria-label="Dividendes"><option value="all">Tous les actifs</option><option value="payer">Versent un dividende</option><option value="none">Sans dividende / capitalisants</option><option value="missing">Données manquantes</option></select>' +
-    '<span class="grow"></span>' + Tbl.menuHtml(cfgs[cfgs.length - 1].cfg) + '</div><div id="selPerf"></div>' + cfgs.map(secH).join('') + scanBandHtml();
+    '<span class="grow"></span>' + Tbl.menuHtml(cfgs[cfgs.length - 1].cfg) + '</div><div id="selPerf"></div>' + cfgs.map(secH).join('') + scanBandHtml() + cashPlanHtml();
   $('#pd', host).value = view.port.div;
   const draw = () => { const a2 = filteredHoldings(); cfgs.forEach((x) => { x.cfg.rows = a2.filter((h) => Engine.category(h) === x.key); Tbl.render($('#tblHost-' + x.key), x.cfg); }); Tbl.inst['portfolio'] = Tbl.inst[cfgs[cfgs.length - 1].cfg.id]; };
   let t; $('#pq', host).oninput = (e) => { view.port.q = e.target.value; clearTimeout(t); t = setTimeout(draw, 160); };
   $('#pt', host).onchange = (e) => { view.port.type = e.target.value; draw(); };
   $('#pd', host).onchange = (e) => { view.port.div = e.target.value; draw(); };
-  wirePortTabs(host); draw(); wireDo(host); drawSelPerf(host); wireScanSummary(host);
+  wirePortTabs(host); draw(); wireDo(host); drawSelPerf(host); wireScanSummary(host); wireCashPlan(host);
   // catégorie choisie à la main : enregistrée (typeLocked) et protégée des imports et des actualisations
   host.onchange = (e) => {
     const sel = e.target.closest && e.target.closest('[data-cat]'); if (!sel) return;
