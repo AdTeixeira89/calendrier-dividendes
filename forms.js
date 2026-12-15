@@ -166,7 +166,7 @@ function saveHoldingForm(m, ex) {
   }
   const prevType = ex ? ex.type : null;
   d.ticker = t; d.displayTicker = t.toUpperCase(); d.quantity = q; d.avgCost = numOrNull($('#hCost', m).value);
-  d.price = numOrNull($('#hPrice', m).value); if (!(d.price > 0)) { d.price = null; d.priceAt = null; } else if (!ex || ex.price !== d.price) d.priceAt = todayISO();
+  d.price = numOrNull($('#hPrice', m).value); if (!(d.price >= 0)) { d.price = null; d.priceAt = null; } else if (!ex || ex.price !== d.price) d.priceAt = todayISO();       // 0 saisi = cours réellement nul (titre sans valeur) ; champ vide = inconnu
   d.name = $('#hName', m).value.trim(); d.account = $('#hAcc', m).value; d.currency = $('#hCur', m).value; const cc = $('#hCostCur', m).value; d.costCurrency = cc === d.currency ? null : cc;
   const tv = $('#hType', m).value;
   if (tv) { const wasUnknown = ex && Engine.category(ex) === 'unknown'; d.type = tv; if (wasUnknown || (prevType !== null && prevType !== tv)) { d.typeLocked = true; d.typeSource = 'user'; } }

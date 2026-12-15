@@ -672,4 +672,17 @@ t('actions gratuites reçues (recordFreeShares) : quantité +, coût inchangé, 
   console.log('ok   vente importée qui solde une position : clôture proposée (jamais devinée), idempotence, doublons d\'une autre source reconnus'); n++;
 })();
 
+/* ---------- PROMPT 5 : PRU inconnu limité au cycle en cours ---------- */
+t('P5. Achat sans prix, vente totale, nouvel achat avec prix connu : le PRU inconnu ne survit pas à la clôture', () => {
+  const B = (date, qty, amt) => ({ date, time: '', type: 'buy', qty, amt }), S = (date, qty, amt) => ({ date, time: '', type: 'sell', qty, amt });
+  const open = L.run([B('2025-01-10', 10, null)]); assert.deepStrictEqual([open.pru, open.costUnknown], [null, 1], 'ouvert sans prix : PRU inconnu');
+  const closed = L.run([B('2025-01-10', 10, null), S('2025-06-10', 10, 150)]); assert.deepStrictEqual([closed.qty, closed.pru, closed.costUnknown, closed.realizedKnown], [0, null, 0, false], 'clôturé : plus rien d\'inconnu à venir ; le résultat de CETTE vente reste inconnu');
+  const re = L.run([B('2025-01-10', 10, null), S('2025-06-10', 10, 150), B('2025-09-01', 5, 100)]);
+  assert.deepStrictEqual([re.qty, re.pru, re.costUnknown, re.costUnknownEver], [5, 20, 0, 1], 'nouveau cycle avec prix connu : PRU = 20, calculé');
+  assert.strictEqual(re.rows[re.rows.length - 1].pruAfter, 20);
+  const part = L.run([B('2025-01-10', 10, null), S('2025-06-10', 4, 60), B('2025-09-01', 5, 100)]); assert.deepStrictEqual([part.qty, part.pru, part.costUnknown], [11, null, 1], 'vente partielle : le PRU reste inconnu');
+  const sold2 = L.run([B('2025-01-10', 10, 100), S('2025-06-10', 10, 150), B('2025-09-01', 5, null), S('2025-10-01', 5, 80), B('2026-01-01', 2, 40)]); assert.deepStrictEqual([sold2.qty, sold2.pru], [2, 20], 'plusieurs cycles');
+  const sell = L.run([B('2025-01-10', 10, null), S('2025-06-10', 10, 150), B('2025-09-01', 5, 100), S('2025-10-01', 5, 130)]); assert.strictEqual(sell.realized, 30, 'résultat du 2e cycle connu : 130 − 100'); assert.strictEqual(sell.realizedKnown, false, 'mais le résultat global reste « incomplet » (1re vente sans PRU)');
+});
+
 console.log('\n' + n + ' tests réussis');

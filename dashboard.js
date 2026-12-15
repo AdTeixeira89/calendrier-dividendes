@@ -20,7 +20,7 @@ function allocDonutCard(title, a, mask, extra) {
   return '<section class="card card-pad"><h3>' + esc(title) + '</h3>' + body + (extra || '') + '</section>';
 }
 function dataGaps(hs) {
-  const noPrice = hs.filter((h) => !(h.price > 0)).length, noHist = hs.filter((h) => !(h.hist && h.hist.c && h.hist.c.length)).length;
+  const noPrice = hs.filter((h) => !(h.price != null && h.price !== '' && Number(h.price) >= 0)).length, noHist = hs.filter((h) => !(h.hist && h.hist.c && h.hist.c.length)).length;
   const noSector = hs.filter((h) => !h.sector && h.type === 'stock').length, noDiv = hs.filter((h) => Engine.dividendStatus(h) === 'missing').length;
   return { noPrice, noHist, noSector, noDiv, any: noPrice + noHist + noSector + noDiv > 0 };
 }

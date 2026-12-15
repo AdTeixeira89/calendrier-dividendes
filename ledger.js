@@ -302,14 +302,14 @@
   const orderKey = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.time || '') < (b.time || '') ? -1 : (a.time || '') > (b.time || '') ? 1 : (RANK[a.type] || 0) - (RANK[b.type] || 0));
   function run(entries) {
     const sorted = entries.map((e, i) => ({ e, i })).sort((a, b) => orderKey(a.e, b.e) || a.i - b.i).map((x) => x.e);
-    let qty = 0, cost = 0, realized = 0, realizedKnown = true, costUnknown = 0, negative = false, hasSell = false, cycle = 0, splits = 0, removed = 0;
+    let qty = 0, cost = 0, realized = 0, realizedKnown = true, costUnknown = 0, costUnknownEver = 0, negative = false, hasSell = false, cycle = 0, splits = 0, removed = 0;
     const issues = [], rows = [];
     sorted.forEach((e) => {
       const q = Number(e.qty) || 0, row = Object.assign({}, e);
       if (e.type === 'buy') {
         if (qty <= EPS) cycle++;
         qty += q;
-        if (e.amt == null) { costUnknown++; row.issue = 'Montant inconnu : prix de revient non calculable'; }
+        if (e.amt == null) { costUnknown++; costUnknownEver++; row.issue = 'Montant inconnu : prix de revient non calculable'; }
         else cost += e.amt;
         row.realized = null;
       } else if (e.type === 'grant') {                    // livraison gratuite (droits, actions gratuites, échange) : quantité +, coût inchangé
@@ -318,14 +318,14 @@
       } else if (e.type === 'retire') {                   // retrait de titres sans produit (radiation, offre, échange, expiration de droits) : quantité −, coût sorti, aucun résultat réalisé
         const avg = qty > EPS ? cost / qty : 0, sold = Math.min(q, Math.max(qty, 0));
         if (q - qty > EPS) { negative = true; row.issue = 'Retrait supérieur à la quantité détenue (historique incomplet ?)'; issues.push({ date: e.date, msg: row.issue }); }
-        row.costOut = r2(avg * sold); cost -= avg * sold; qty -= sold; row.realized = null; if (qty < EPS) { qty = 0; cost = 0; }
+        row.costOut = r2(avg * sold); cost -= avg * sold; qty -= sold; row.realized = null; if (qty < EPS) { qty = 0; cost = 0; costUnknown = 0; }
       } else if (e.type === 'split') {
         const r = Number(e.ratio);
         if (!(r > 0) || r === 1) row.issue = 'Ratio de split invalide';
         else { qty *= r; splits++; row.qtyBefore = r8(qty / r); }
         row.realized = null;
       } else if (e.type === 'removal') {
-        row.removedQty = r8(qty); row.costOut = r2(cost); removed++; qty = 0; cost = 0; row.realized = null;
+        row.removedQty = r8(qty); row.costOut = r2(cost); removed++; qty = 0; cost = 0; costUnknown = 0; row.realized = null;
       } else {
         hasSell = true;
         const avg = qty > EPS ? cost / qty : 0, sold = Math.min(q, Math.max(qty, 0));
@@ -339,13 +339,13 @@
           realized += proceeds - costOut;
         } else { row.realized = null; realizedKnown = false; }
         cost -= costOut; qty -= sold;
-        if (qty < EPS) { qty = 0; cost = 0; }
+        if (qty < EPS) { qty = 0; cost = 0; costUnknown = 0; }       // position soldée : un prix d'achat inconnu appartient au cycle clos, pas au suivant
       }
       qty = r8(qty);
       row.cycle = cycle || 1; row.qtyAfter = qty; row.costAfter = r2(cost); row.pruAfter = qty > EPS && costUnknown === 0 ? cost / qty : null;
       rows.push(row);
     });
-    return { rows, qty, cost: r2(cost), pru: qty > EPS && costUnknown === 0 ? cost / qty : null, realized: r2(realized), realizedKnown: hasSell ? realizedKnown : true, costUnknown, negative, issues, cycles: cycle, splits, removed,
+    return { rows, qty, cost: r2(cost), pru: qty > EPS && costUnknown === 0 ? cost / qty : null, realized: r2(realized), realizedKnown: hasSell ? realizedKnown : true, costUnknown, costUnknownEver, negative, issues, cycles: cycle, splits, removed,
       first: sorted.length ? sorted[0].date : null, last: sorted.length ? sorted[sorted.length - 1].date : null };
   }
 

@@ -613,3 +613,23 @@ console.log(n + ' tests passed');
     const ev2 = E.buildEvents(s, new Date(2026, 4, 1), new Date(2026, 4, 31), td); assert.deepStrictEqual([ev2[0].currency, ev2[0].gross], ['HKD', 80]);
   });
 })();
+
+/* ---------- PROMPT 5 : valeurs à zéro (null ≠ 0) ---------- */
+(function () {
+  const cv = (a) => a;
+  const h = (o) => Object.assign({ id: 'h', ticker: 'T', name: 'T', type: 'stock', currency: 'EUR', quantity: 10, account: 'a', dividend: {} }, o);
+  t('P5. Cours à 0 (titre sans valeur) : perte de −100 € affichée ; cours absent (null) : exclu, jamais compté comme 0', () => {
+    const z = h({ avgCost: 10, price: 0 }); assert.deepStrictEqual([E.value(z), E.invested(z)], [0, 100]);
+    const u = E.unrealized({ holdings: [z] }, cv); assert.deepStrictEqual([u.gain, u.cost, u.count, u.pct], [-100, 100, 1, -1], 'perte de 100 €, −100 %');
+    const n1 = h({ avgCost: 10, price: null }); assert.strictEqual(E.value(n1), null); assert.strictEqual(E.unrealized({ holdings: [n1] }, cv).count, 0, 'cours inconnu : exclu');
+    assert.strictEqual(E.value(h({ avgCost: 10 })), null, 'cours non renseigné : inconnu');
+    assert.strictEqual(E.portfolioValue({ holdings: [z] }, cv).total, 0);
+  });
+  t('P5. PRU à 0 (actions gratuites) : gain = valeur entière ; PRU absent (null) : exclu, jamais compté comme 0', () => {
+    const f = h({ avgCost: 0, price: 5 }); assert.deepStrictEqual([E.invested(f), E.value(f)], [0, 50]);
+    const u = E.unrealized({ holdings: [f] }, cv); assert.deepStrictEqual([u.gain, u.cost, u.count, u.pct], [50, 0, 1, null], '+50 € ; pourcentage non défini (coût nul), pas d\'infini');
+    const n2 = h({ avgCost: null, price: 5 }); assert.strictEqual(E.invested(n2), null); assert.strictEqual(E.unrealized({ holdings: [n2] }, cv).count, 0);
+    assert.strictEqual(E.invested(h({ avgCost: '', price: 5 })), null, 'chaîne vide = absent');
+    assert.strictEqual(E.investedTotal({ holdings: [f] }, cv).count, 1, 'PRU nul compté dans le coût investi (0 €)');
+  });
+})();

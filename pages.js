@@ -189,7 +189,7 @@ function portfolioColumns(nextMap, wMap, names) {
     { key: 'qty', label: 'Quantité', essential: true, align: 'r', sort: (h) => h.quantity, html: (h) => fmtNum(h.quantity) },
     { key: 'cost', label: 'Prix de revient', align: 'r', sort: (h) => h.avgCost, html: (h) => h.avgCost == null ? '—' : fmtMoney(h.avgCost, Engine.costCur(h)) },
     { key: 'invested', label: 'Investi', essential: true, align: 'r', sort: (h) => Engine.invested(h), html: (h) => Engine.invested(h) == null ? '—' : fmtMoney(Engine.invested(h), Engine.costCur(h)) },
-    { key: 'price', label: 'Cours', align: 'r', sort: (h) => h.price, html: (h) => h.price > 0 ? '<span title="' + esc(h.priceAt ? 'Cours du ' + fmtDate(h.priceAt.slice(0, 10)) : '') + '">' + fmtMoney(h.price, h.currency) + '</span>' : '—' },
+    { key: 'price', label: 'Cours', align: 'r', sort: (h) => h.price, html: (h) => h.price != null && h.price !== '' && Number(h.price) >= 0 ? '<span title="' + esc(h.priceAt ? 'Cours du ' + fmtDate(h.priceAt.slice(0, 10)) : '') + '">' + fmtMoney(h.price, h.currency) + '</span>' : '—' },
     { key: 'value', label: 'Valeur', essential: true, align: 'r', sort: (h) => { const v = Engine.value(h); return v === null ? null : convert(v, h.currency); }, html: (h) => cur(h, Engine.value(h)) },
     // Note de prix /10 du Scanner (scannerui.js) : pastille verte ≥ 7, jaune 5 à 6,9, rouge < 5 ; « — » + bouton Analyser si l'actif n'a pas encore été analysé
     { key: 'score', label: 'Note /10', essential: true, align: 'r', sort: (h) => { const r = scanHoldingScore(h); return r ? r.score : null; }, html: (h) => scanCellHtml(h) },

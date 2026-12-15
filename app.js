@@ -752,7 +752,7 @@ function csvPositions() {
   const rows = hs.map((h) => {
     const r = pm[h.id] || {}, aps = Engine.annualPerShare(h), div = aps > 0 ? convert(aps * Number(h.quantity || 0), h.currency || 'EUR') : null;
     return [accName(h.account), h.displayTicker || h.ticker, h.isin || '', h.name || '', Engine.TYPES[h.type] || h.type, h.type === 'stock' ? (sectorFr(h.sector) || '') : '', h.country || '',
-      h.currency || '', Number(h.quantity) || 0, h.avgCost > 0 ? h.avgCost : null, h.avgCost > 0 ? Engine.costCur(h) : '', h.price > 0 ? h.price : null, h.priceAt || '',
+      h.currency || '', Number(h.quantity) || 0, h.avgCost != null && h.avgCost !== '' && Number(h.avgCost) >= 0 ? h.avgCost : null, h.avgCost != null && h.avgCost !== '' && Number(h.avgCost) >= 0 ? Engine.costCur(h) : '', h.price != null && h.price !== '' && Number(h.price) >= 0 ? h.price : null, h.priceAt || '',
       r.cost, r.value, r.gain, pct(r.pct), pct(r.weight), aps > 0 ? aps : null, div,
       div !== null && r.cost > 0 ? div / r.cost * 100 : null, div !== null && r.value > 0 ? div / r.value * 100 : null,
       aps > 0 ? (FREQ_LABEL[h.dividend.frequency] || h.dividend.frequency || '') : (Engine.isAccumulating(h) ? 'Capitalisant' : 'Aucun')];

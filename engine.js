@@ -73,11 +73,13 @@
     const r = h.dividend && h.dividend.taxRate;
     return (r === null || r === undefined || r === '' || !isFinite(Number(r))) ? null : Number(r);
   }
-  function invested(h) { return h.avgCost > 0 && h.quantity > 0 ? h.quantity * h.avgCost : null; }
+  /* null / absent / vide = INCONNU ; 0 est une vraie valeur (actions gratuites : PRU 0 ; titre sans valeur : cours 0). */
+  const known0 = (x) => x !== null && x !== undefined && x !== '' && isFinite(Number(x)) && Number(x) >= 0;
+  function invested(h) { return known0(h.avgCost) && h.quantity > 0 ? h.quantity * Number(h.avgCost) : null; }
   /* Devise du prix de revient (peut différer de celle de l'actif : ex. action en USD achetée via un compte en EUR). */
   function costCur(h) { return h.costCurrency || h.currency || 'EUR'; }
   /* Valeur de marché de la position : quantité × dernier cours (devise de l'actif). */
-  function value(h) { return h.price > 0 && h.quantity > 0 ? h.quantity * h.price : null; }
+  function value(h) { return known0(h.price) && h.quantity > 0 ? h.quantity * Number(h.price) : null; }
 
   /* Quantité détenue à une date : on utilise les opérations seulement si elles
      reconstituent exactement la quantité actuelle (sinon l'historique est
@@ -426,7 +428,7 @@
       withHist.forEach((h) => {
         const q = retro ? num(h.quantity) : quantityAt(state, h, ym === endYM ? toISO(today) : lastDayOf(ym));
         if (q <= 0) return;
-        const close = ym === endYM && h.price > 0 ? h.price : closeAt(h, ym); if (!(close > 0)) return;
+        const close = ym === endYM && known0(h.price) ? Number(h.price) : closeAt(h, ym); if (close == null || !(close >= 0)) return;
         const c = convertAt(q * close, h.currency || 'EUR', ym); if (c === null) return;
         v += c; n++;
       });
@@ -451,7 +453,7 @@
     const hs = inst.hist, d = hs && hs.d && hs.d.t && hs.d.t.length ? hs.d : null, mo = hs && hs.c && hs.c.length && hs.from ? hs : null;
     const d0 = d ? d.t[0] : null;
     return function (dateISO, live) {
-      if (live && inst.price > 0) return inst.price;
+      if (live && known0(inst.price)) return Number(inst.price);
       if (d && numOfIso(dateISO) >= d0) {
         const key = numOfIso(dateISO); let lo = 0, hi = d.t.length - 1, best = -1;
         while (lo <= hi) { const mid = (lo + hi) >> 1; if (d.t[mid] <= key) { best = mid; lo = mid + 1; } else hi = mid - 1; }
