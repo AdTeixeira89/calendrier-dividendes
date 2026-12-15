@@ -275,7 +275,7 @@ service cloud.firestore {
     function householdSettingShape(hid, id, d) {
       return (id == 'budgetSplit' && d.keys().hasOnly(baseKeys().concat(['plans', 'history'])) && d.get('plans', null) is map && d.plans.size() <= 20 && (d.get('history', null) == null || (d.history is map && d.history.size() <= 600)))
         || (id == 'budgetGlobal' && d.keys().hasOnly(baseKeys().concat(['totalCents'])) && optInt(d, 'totalCents', 1, 100000000000))
-        || (id == 'recurringCopies' && d.keys().hasOnly(baseKeys().concat(['skipped'])) && d.get('skipped', null) is list && d.skipped.size() <= 5000)
+        || (id == 'importTombstones' && d.keys().hasOnly(baseKeys().concat(['ids'])) && d.get('ids', []) is list && d.get('ids', []).size() <= 5000)
         || (id == 'alerts'
             && d.keys().hasOnly(baseKeys().concat(['budget', 'overspend', 'subscription', 'savingsRate']))
             && d.get('budget', {}) is map && d.get('overspend', {}) is map && d.get('subscription', {}) is map && d.get('savingsRate', {}) is map)
@@ -285,7 +285,8 @@ service cloud.firestore {
 
     // Mémoire des imports de relevé (catégories choisies, frais d'entreprise, versements) : privée à chaque personne.
     function privateSettingShape(id, d) {
-      return id == 'categoryRules'
+      return (id == 'importTombstones' && d.keys().hasOnly(baseKeys().concat(['ids'])) && d.get('ids', []) is list && d.get('ids', []).size() <= 5000)
+        || id == 'categoryRules'
         && d.keys().hasOnly(baseKeys().concat(['rules', 'exact', 'business', 'contributions']))
         && d.get('rules', {}) is map && d.get('exact', {}) is map && d.get('business', {}) is map && d.get('contributions', {}) is map
         && d.get('rules', {}).size() <= 2500 && d.get('exact', {}).size() <= 2500 && d.get('business', {}).size() <= 2500 && d.get('contributions', {}).size() <= 2500;

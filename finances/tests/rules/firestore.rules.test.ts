@@ -619,3 +619,15 @@ describe('anciennes données conservées', () => {
     await assertFails(setDoc(doc(db('alice'), `households/${HID}/subscriptions/s2`), { ...stamp('alice'), name: 'Autre', amountCents: 1, archived: false }))
   })
 })
+
+describe('mémoire des suppressions d’import', () => {
+  it('partagée pour le commun, privée pour l’espace personnel ; schéma strict', async () => {
+    const ids = (uid: string, extra: Record<string, unknown> = {}) => ({ ...stamp(uid), ids: ['imp_abc'], ...extra })
+    await assertSucceeds(setDoc(doc(db('alice'), `households/${HID}/settings/importTombstones`), ids('alice')))
+    await assertSucceeds(getDoc(doc(db('bea'), `households/${HID}/settings/importTombstones`)))
+    await assertFails(setDoc(doc(db('alice'), `households/${HID}/settings/importTombstones2`), ids('alice')))
+    await assertFails(setDoc(doc(db('bea'), `households/${HID}/settings/importTombstones`), ids('bea', { ids: 'pas une liste' })))
+    await assertSucceeds(setDoc(doc(db('alice'), `households/${HID}/members/alice/privateSettings/importTombstones`), ids('alice')))
+    await assertFails(getDoc(doc(db('bea'), `households/${HID}/members/alice/privateSettings/importTombstones`)))
+  })
+})

@@ -5,7 +5,6 @@ import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { useCurrentUser } from '@/hooks/useAuth'
 import { useHousehold } from '@/hooks/useHousehold'
 import { createExpense, deleteExpense, fromTimestamp, toTimestamp, updateExpense } from '@/services/expenseService'
-import { skipOccurrence } from '@/services/recurringExpenseService'
 import type { Cents, Category, Expense, PaymentMethod } from '@/types'
 import { BUSINESS_LABELS, EXPENSE_KIND_LABELS, PAYMENT_METHOD_LABELS, type BusinessKind, type ExpenseKind } from '@/types/expense'
 import { toUserMessage } from '@/utils/firebaseErrors'
@@ -93,7 +92,6 @@ export function ExpenseFormSheet({ open, onClose, categories, expense, defaultDa
     if (!expense) return
     setLoading(true)
     try {
-      if (expense.recurrenceId) await skipOccurrence(household.id, expense.id, expense.recurrenceId, user)
       await deleteExpense(household.id, expense, user)
       onClose()
     } catch (err) {

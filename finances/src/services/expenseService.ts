@@ -1,5 +1,4 @@
 import { Timestamp, orderBy, where } from 'firebase/firestore'
-import { householdItemDoc } from '@/firebase/paths'
 import type { EntityInput, Expense } from '@/types'
 import type { MonthKey } from '@/utils/month'
 import { expenseBudgetMonth, expenseFetchTimestampRange } from '@/utils/budgetMonth'
@@ -9,12 +8,11 @@ import {
   deleteItem,
   deletePrivateExpense,
   moveExpense,
-  readBefore,
   updateItem,
   updatePrivateExpense,
-  upsertItem,
 } from './repository'
 import { watchSharedAndPrivate } from './privateSpace'
+import { isImportedId, rememberDeletedImport } from './importTombstoneService'
 
 interface Actor {
   uid: string
@@ -72,22 +70,10 @@ export function watchPendingExpenses(householdId: string, onChange: (expenses: E
 }
 
 export async function deleteExpense(householdId: string, expense: Expense, actor: Actor): Promise<void> {
-  // Une dépense reprise automatiquement qu'on supprime ne doit pas revenir à la prochaine ouverture.
-  if (expense.autoCopy) await skipCopy(householdId, expense.id, actor)
+  // Une opération importée qu'on supprime ne doit pas ressusciter au réimport du même relevé.
+  if (isImportedId(expense.id, expense.source)) await rememberDeletedImport(householdId, expense.id, Boolean(expense.private), actor)
   if (expense.private) return deletePrivateExpense(householdId, expense.id, actor)
   return deleteItem(householdId, 'expenses', expense.id, actor)
-}
-
-/** Identifiants des reprises automatiques supprimées à la main (réglages du foyer : identifiants seulement). */
-export async function skippedCopies(householdId: string): Promise<string[]> {
-  const data = await readBefore(householdItemDoc(householdId, 'settings', 'recurringCopies'))
-  return (data?.skipped as string[] | undefined) ?? []
-}
-
-async function skipCopy(householdId: string, expenseId: string, actor: Actor): Promise<void> {
-  const skipped = await skippedCopies(householdId)
-  if (skipped.includes(expenseId)) return
-  await upsertItem(householdId, 'settings', 'recurringCopies', { skipped: [...skipped, expenseId] }, actor)
 }
 
 /**

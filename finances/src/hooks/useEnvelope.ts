@@ -11,6 +11,7 @@ import { useExpensesRange } from './useExpensesRange'
 import { useGlobalBudget } from './useGlobalBudget'
 import { useHousehold } from './useHousehold'
 import { useIncomesRange } from './useIncomesRange'
+import { useSubscriptions } from './useSubscriptions'
 
 /** Mois remontés pour le report de l'enveloppe. */
 export const ENVELOPE_MONTHS_BACK = 12
@@ -37,13 +38,14 @@ export function useEnvelope(month: MonthKey): EnvelopeView | undefined {
   const settings = useBudgetSplit(household.id)
   const override = useGlobalBudget(household.id)
   const debts = useDebts(household.id)
+  const subscriptions = useSubscriptions(household.id)
   const first = shiftMonthKey(month, -(ENVELOPE_MONTHS_BACK - 1))
   const expenses = useExpensesRange(household.id, first, month, 'budget')
   // Les versements sont rattachés au mois budgétaire de leur date : on lit un mois civil de plus à la fin (jusqu'au 5).
   const incomes = useIncomesRange(household.id, first, shiftMonthKey(month, 1))
 
   return useMemo(() => {
-    if (!settings || override === undefined || !debts || !expenses || !incomes) return undefined
+    if (!settings || override === undefined || !debts || !subscriptions || !expenses || !incomes) return undefined
     const shared = commonExpenses(expenses)
     const contributions = contributionsOnly(incomes).map((i) => ({ memberId: i.memberId, amountCents: i.amountCents, month: budgetMonthKey(i.date.toDate()) }))
     const envelope = computeEnvelope({
@@ -55,8 +57,12 @@ export function useEnvelope(month: MonthKey): EnvelopeView | undefined {
       maxMonthsBack: ENVELOPE_MONTHS_BACK,
     })
     const monthExpenses = shared.filter((e) => expenseBudgetMonth(e) === month)
+    // Charges fixes ATTENDUES (jamais créées d'avance) : mensualités de prêts et anciens abonnements mensuels, rapprochés des dépenses importées.
     const fixed = expectedFixedCharges(
-      debts.filter((d) => !d.archived).map((d) => ({ id: d.id, name: d.name, lender: d.lender, expectedCents: d.monthlyPaymentCents + d.insuranceCents, paymentCents: d.monthlyPaymentCents })),
+      [
+        ...debts.filter((d) => !d.archived).map((d) => ({ id: d.id, name: d.name, lender: d.lender, expectedCents: d.monthlyPaymentCents + d.insuranceCents, paymentCents: d.monthlyPaymentCents })),
+        ...subscriptions.filter((s) => !s.archived && s.period === 'monthly').map((s) => ({ id: `abo-${s.id}`, name: s.name, lender: null, expectedCents: s.amountCents, paymentCents: s.amountCents })),
+      ],
       monthExpenses.map((e) => ({ amountCents: e.amountCents, label: `${e.merchant ?? ''} ${e.note ?? ''}` })),
     )
     return {
@@ -68,5 +74,5 @@ export function useEnvelope(month: MonthKey): EnvelopeView | undefined {
       fixedRemainingCents: fixed.remainingCents,
       forecastCents: forecastRemainingCents(envelope.current, fixed.remainingCents),
     }
-  }, [settings, override, debts, expenses, incomes, members, month])
+  }, [settings, override, debts, subscriptions, expenses, incomes, members, month])
 }

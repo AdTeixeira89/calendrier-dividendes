@@ -1,9 +1,15 @@
 import type { BusinessKind, Category, Expense, Income, IncomeType } from '@/types'
 import type { StatementRow } from './bankStatement'
+import { exactKey } from './unclassified'
 import { buildHistoryIndex, cleanMerchant, fold, classifyContribution, type BusinessRules, type CategoryRules, type ContributionRules, guessIncomeType, isInternalTransfer, merchantKey, suggestCategory, type Suggestion } from './categorize'
 
 /** `toConfirm` : versement possible, à confirmer ; `pairedTransfer` : autre côté d'un versement déjà compté (une seule fois). */
-export type PreviewFlag = 'imported' | 'duplicate' | 'transfer' | 'toConfirm' | 'pairedTransfer' | null
+/**
+ * `imported` : déjà importée (certain) ; `deleted` : supprimée auparavant, ne ressuscite pas (certain) ; `duplicate` : doublon probable,
+ * comparé libellé à libellé ; `ambiguous` : montant à choisir ; `transfer` : virement entre ses comptes ; `toConfirm` : versement
+ * possible ; `pairedTransfer` : autre côté d'un versement déjà compté.
+ */
+export type PreviewFlag = 'imported' | 'deleted' | 'duplicate' | 'ambiguous' | 'transfer' | 'toConfirm' | 'pairedTransfer' | null
 
 /** Une opération du relevé, prête à être relue puis importée. */
 export interface PreviewRow {
@@ -29,6 +35,17 @@ export interface PreviewRow {
   contributorSuggestions: string[]
   /** Une dépense déjà enregistrée a le même montant à quelques jours : l'autre côté de ce versement (à supprimer pour ne pas le compter deux fois). */
   pairedExpenseId?: string
+  /** Opération déjà enregistrée qui ressemble à celle-ci (même montant, jour proche, libellé proche) : comparaison côte à côte. */
+  duplicateOf?: { label: string; date: Date; amountCents: number }
+  /** Même montant et même période, mais un autre libellé : signalé, jamais décoché. */
+  lookalike?: { label: string; date: Date }
+  /** Lectures possibles d'un montant ambigu (signées) : l'utilisateur choisit. */
+  ambiguousOptions?: number[]
+  /** Ancienne dépense AUTOMATIQUE (créée sans opération bancaire) qui couvre peut-être cette opération : remplacée si `replaceAuto`. */
+  autoTwin?: { id: string; private: boolean; date: Date; label: string }
+  replaceAuto: boolean
+  /** Empreinte de l'opération telle que lue dans le relevé (compte, jour, montant, libellé nettoyé, référence). */
+  fingerprint: string
   flag: PreviewFlag
   /** Coché par défaut, sauf déjà importée, doublon probable ou virement entre ses comptes. */
   include: boolean
@@ -52,46 +69,139 @@ const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padSt
 const DAY_MS = 86_400_000
 const dayNumber = (d: Date) => Math.round(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / DAY_MS)
 
-/** Associe chaque opération à au plus une saisie existante de même montant, à ±1 jour. */
-function matcher(existing: { amountCents: number; date: Date }[]) {
+const NOISE_TOKENS = new Set(['CARTE', 'CB', 'PAIEMENT', 'ACHAT', 'PRLV', 'PRELEVEMENT', 'SEPA', 'VIR', 'VIREMENT', 'INST', 'RETRAIT', 'DAB', 'FACTURE', 'FACT', 'REF', 'DE', 'DU', 'DES', 'LA', 'LE', 'LES'])
+const tokensOf = (text: string) => new Set(fold(text).replace(/[^A-Z0-9 ]+/g, ' ').split(/\s+/).filter((t) => t.length >= 3 && !NOISE_TOKENS.has(t) && !/\d/.test(t)))
+
+/** Proximité de deux libellés (0 à 1) : mots utiles communs sur le plus petit des deux. */
+export function labelSimilarity(a: string, b: string): number {
+  const ta = tokensOf(a)
+  const tb = tokensOf(b)
+  if (ta.size === 0 || tb.size === 0) return 0
+  let common = 0
+  for (const t of ta) if (tb.has(t)) common++
+  return common / Math.min(ta.size, tb.size)
+}
+
+const SIMILAR = 0.5
+
+interface Existing {
+  amountCents: number
+  date: Date
+  label: string
+  /** Aucun libellé saisi : on ne peut pas comparer, le montant et le jour font foi. */
+  blank: boolean
+}
+
+/**
+ * Associe chaque opération à au plus une saisie existante de même montant, à ±1 jour, DONT LE LIBELLÉ RESSEMBLE :
+ * montant et date seuls ne suffisent pas à dire « doublon ». Le même montant au même jour avec un autre libellé
+ * est signalé (`lookalike`) sans jamais décocher l'opération.
+ */
+function matcher(existing: Existing[]) {
   const used = new Set<number>()
-  return (row: { amountCents: number; date: Date }): boolean => {
+  return (row: { amountCents: number; date: Date; label: string }): { duplicate?: Existing; lookalike?: Existing } => {
     const target = dayNumber(row.date)
-    const at = existing.findIndex((e, i) => !used.has(i) && e.amountCents === row.amountCents && Math.abs(dayNumber(e.date) - target) <= 1)
-    if (at < 0) return false
-    used.add(at)
-    return true
+    let lookalike: Existing | undefined
+    for (let i = 0; i < existing.length; i++) {
+      const e = existing[i]!
+      if (used.has(i) || e.amountCents !== row.amountCents || Math.abs(dayNumber(e.date) - target) > 1) continue
+      if (e.blank || labelSimilarity(row.label, e.label) >= SIMILAR) {
+        used.add(i)
+        return { duplicate: e }
+      }
+      lookalike ??= e
+    }
+    return { lookalike }
   }
 }
 
-export function buildImportPreview(
-  rows: StatementRow[],
-  context: { categories: Category[]; expenses: Pick<Expense, 'id' | 'amountCents' | 'date' | 'merchant' | 'categoryId' | 'categoryPending'>[]; incomes: Pick<Income, 'id' | 'amountCents' | 'date'>[] & Partial<Pick<Income, 'type'>>[]; rules?: CategoryRules; exact?: CategoryRules; business?: BusinessRules; contributions?: ContributionRules; members?: { uid: string; displayName: string }[]; plannedCommon?: Record<string, number> },
-): PreviewRow[] {
+export interface PreviewContext {
+  categories: Category[]
+  expenses: (Pick<Expense, 'id' | 'amountCents' | 'date' | 'merchant' | 'categoryId' | 'categoryPending'> & Partial<Pick<Expense, 'note' | 'recurrenceId' | 'autoCopy' | 'private'>>)[]
+  incomes: (Pick<Income, 'id' | 'amountCents' | 'date'> & Partial<Pick<Income, 'type' | 'label' | 'note'>>)[]
+  rules?: CategoryRules
+  exact?: CategoryRules
+  business?: BusinessRules
+  contributions?: ContributionRules
+  members?: { uid: string; displayName: string }[]
+  plannedCommon?: Record<string, number>
+  /** Compte lu dans l'en-tête du relevé : fait partie de l'empreinte (deux comptes, deux historiques). */
+  account?: string
+  /** Identifiants d'opérations importées puis SUPPRIMÉES : elles ne ressuscitent pas au réimport. */
+  deleted?: Iterable<string>
+}
+
+/** Ancienne dépense créée automatiquement (abonnement, reprise, prêt) : aucune opération bancaire derrière. */
+const isAutoExpense = (e: { recurrenceId?: string | null; autoCopy?: boolean }) => Boolean(e.recurrenceId) || e.autoCopy === true
+const AUTO_WINDOW_DAYS = 40
+
+/**
+ * Empreinte d'une opération lue dans le relevé : compte, jour, montant en centimes, libellé nettoyé (sans numéros
+ * ni références) et référence bancaire si le relevé en donne une. Elle ne dépend NI du rang dans le fichier NI de
+ * ce que l'utilisateur modifie ensuite dans l'aperçu : deux relevés qui se chevauchent donnent les mêmes empreintes.
+ */
+export function fingerprintOf(row: StatementRow, account = ''): string {
+  return [account, isoDay(row.date), row.amountCents, exactKey(row.label), row.reference ?? ''].join('|')
+}
+
+export function buildImportPreview(rows: StatementRow[], context: PreviewContext): PreviewRow[] {
   const history = buildHistoryIndex(context.expenses)
   const knownIds = new Set([...context.expenses.map((e) => e.id), ...context.incomes.map((i) => i.id)])
-  const sameExpense = matcher(context.expenses.map((e) => ({ amountCents: e.amountCents, date: e.date.toDate() })))
-  const sameIncome = matcher(context.incomes.map((i) => ({ amountCents: i.amountCents, date: i.date.toDate() })))
+  const deleted = new Set(context.deleted ?? [])
+  // Les anciennes dépenses automatiques ne sont pas des doublons : elles n'ont pas d'opération bancaire, on les remplace (voir `autoTwin`).
+  const existingExpenses: Existing[] = context.expenses.filter((e) => !isAutoExpense(e)).map((e) => ({ amountCents: e.amountCents, date: e.date.toDate(), label: `${e.merchant ?? ''} ${e.note ?? ''}`.trim(), blank: !e.merchant && !e.note }))
+  const existingIncomes: Existing[] = context.incomes.map((i) => ({ amountCents: i.amountCents, date: i.date.toDate(), label: `${i.label ?? ''} ${i.note ?? ''}`.trim(), blank: !i.label && !i.note }))
+  const sameExpense = matcher(existingExpenses)
+  const sameIncome = matcher(existingIncomes)
   const occurrences = new Map<string, number>()
+  const legacyOccurrences = new Map<string, number>()
+  const autos = context.expenses.filter(isAutoExpense)
+  const usedAutos = new Set<string>()
 
   const members = context.members ?? []
   const preview = rows.map((row): PreviewRow => {
     const kind = row.amountCents < 0 ? 'expense' : 'income'
     const amountCents = Math.abs(row.amountCents)
-    const base = `${isoDay(row.date)}|${row.amountCents}|${merchantKey(row.label)}`
-    const n = occurrences.get(base) ?? 0
-    occurrences.set(base, n + 1)
-    const id = `imp_${hashText(`${base}|${n}`)}`
+    // Identifiant : empreinte + rang parmi les opérations strictement identiques du fichier (sans référence bancaire).
+    const fingerprint = fingerprintOf(row, context.account)
+    const n = occurrences.get(fingerprint) ?? 0
+    occurrences.set(fingerprint, n + 1)
+    const id = `imp_${hashText(`${fingerprint}|${n}`)}`
+    // Ancienne formule d'identifiant (jour, montant, commerçant, rang) : les imports déjà en base restent reconnus.
+    const legacyBase = `${isoDay(row.date)}|${row.amountCents}|${merchantKey(row.label)}`
+    const ln = legacyOccurrences.get(legacyBase) ?? 0
+    legacyOccurrences.set(legacyBase, ln + 1)
+    const legacyId = `imp_${hashText(`${legacyBase}|${ln}`)}`
 
     const suggestion = kind === 'expense' ? suggestCategory(row.label, history, context.categories, context.rules, context.exact) : { categoryId: null, source: 'none' as const }
     const income = guessIncomeType(row.label)
     const contribution = kind === 'income' ? classifyContribution(row.label, amountCents, members, context.plannedCommon ?? {}, context.contributions) : { confirmed: null, suggested: [] }
+    const pool = kind === 'expense' ? sameExpense : sameIncome
+    const match = pool({ amountCents, date: row.date, label: row.label })
+
     let flag: PreviewFlag = null
-    if (knownIds.has(id)) flag = 'imported'
+    if (knownIds.has(id) || knownIds.has(legacyId)) flag = 'imported'
+    else if (deleted.has(id) || deleted.has(legacyId)) flag = 'deleted'
+    else if (row.ambiguous && row.ambiguous.length > 1) flag = 'ambiguous'
     else if (isInternalTransfer(row.label)) flag = 'transfer'
-    else if ((kind === 'expense' ? sameExpense : sameIncome)({ amountCents, date: row.date })) flag = 'duplicate'
+    else if (match.duplicate) flag = 'duplicate'
     // Versement possible mais non confirmé : jamais importé ni attribué tant que l'utilisateur n'a pas choisi la personne.
     else if (contribution.confirmed === null && contribution.suggested.length > 0) flag = 'toConfirm'
+
+    // Ancienne dépense automatique de même montant : l'opération bancaire la remplace (jamais les deux).
+    let autoTwin: PreviewRow['autoTwin']
+    if (kind === 'expense' && flag === null) {
+      const twin = autos.find((e) => {
+        if (usedAutos.has(e.id) || Math.abs(e.amountCents - amountCents) > Math.max(100, Math.round(amountCents * 0.01))) return false
+        const days = Math.abs(dayNumber(e.date.toDate()) - dayNumber(row.date))
+        const similar = labelSimilarity(row.label, `${e.merchant ?? ''} ${e.note ?? ''}`) >= SIMILAR
+        return days <= AUTO_WINDOW_DAYS && (similar || (e.amountCents === amountCents && days <= 5))
+      })
+      if (twin) {
+        usedAutos.add(twin.id)
+        autoTwin = { id: twin.id, private: Boolean(twin.private), date: twin.date.toDate(), label: `${twin.merchant ?? ''}`.trim() || 'Dépense automatique' }
+      }
+    }
 
     return {
       id,
@@ -108,6 +218,12 @@ export function buildImportPreview(
       contributorId: contribution.confirmed,
       contributorSuggestions: contribution.suggested,
       business: kind === 'expense' ? (context.business?.[merchantKey(row.label)] ?? null) : null,
+      ...(match.duplicate ? { duplicateOf: { label: match.duplicate.label || 'Saisie sans libellé', date: match.duplicate.date, amountCents: match.duplicate.amountCents } } : {}),
+      ...(match.lookalike && !match.duplicate ? { lookalike: { label: match.lookalike.label, date: match.lookalike.date } } : {}),
+      ...(row.ambiguous && row.ambiguous.length > 1 ? { ambiguousOptions: row.ambiguous } : {}),
+      ...(autoTwin ? { autoTwin } : {}),
+      replaceAuto: Boolean(autoTwin),
+      fingerprint,
       flag,
       include: flag === null,
     }

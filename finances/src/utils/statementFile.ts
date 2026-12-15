@@ -8,7 +8,8 @@ export function cellToText(value: unknown): string {
     const pad = (n: number) => String(n).padStart(2, '0')
     return `${pad(value.getUTCDate())}/${pad(value.getUTCMonth() + 1)}/${value.getUTCFullYear()}`
   }
-  if (typeof value === 'number') return Number.isFinite(value) ? String(value).replace('.', ',') : ''
+  // Un nombre Excel garde sa valeur exacte (`n:12.345`) : jamais reconverti en texte français qui rendrait « 12,345 » ambigu.
+  if (typeof value === 'number') return Number.isFinite(value) ? `n:${value}` : ''
   return String(value).replace(/\s+/g, ' ').trim()
 }
 

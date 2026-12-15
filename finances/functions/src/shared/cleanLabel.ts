@@ -16,7 +16,7 @@ const PATTERNS: RegExp[] = [
   /\b\d{4}[ ]?[*xX•]{4,}[ *xX•\d]*\d{2,4}\b/g, // carte masquée 4974 **** **** 1234
   /(?<![\w])[*xX•]{1,}\d{3,4}\b/g, // *1234, XXXX1234
   /\b[xX]\d{3,4}\b/g, // X1234
-  /\b(?:REFERENCE|REF|RUM|MANDAT|MDT|ICS|NNE|IDENT|ID|NUM|NO|N°)(?![A-Za-z])\s*[:.#-]?\s*(?=[A-Z0-9/-]*\d)[A-Z0-9][A-Z0-9/-]{3,}\b/gi, // « REF 884210 », « MANDAT ABC123 »
+  /\b(?:REFERENCE|REF|RUM|MANDAT|MDT|ICS|NNE|IDENT|ID|NUM|NO|N°)(?![A-Za-z])\s*[:.#-]?\s*(?=[A-Z0-9/-]*\d)[A-Z0-9][A-Z0-9/-]{2,}\b/gi, // « REF 884210 », « MANDAT ABC123 »
   /\b(?:\+?33|0)\s?[1-9](?:[ .-]?\d{2}){4}\b/g, // téléphone
   /\b\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?\b/g, // date glissée dans le libellé (03/10, 03/10/26)
   /\b\d{1,2}[hH]\d{2}\b/g, // heure (12H34)

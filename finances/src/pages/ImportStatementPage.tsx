@@ -16,7 +16,8 @@ import { BUSINESS_LABELS, type BusinessKind } from '@/types/expense'
 import { INCOME_TYPE_LABELS } from '@/types/income'
 import { guessBusinessKind, isProCategoryId, proCategoryId } from '@/utils/business'
 import { ensureProCategories } from '@/services/categoryService'
-import type { StatementRow } from '@/utils/bankStatement'
+import { checkStatementBalances, type StatementInfo, type StatementRow } from '@/utils/bankStatement'
+import { useDeletedImports } from '@/hooks/useDeletedImports'
 import { readStatementFile } from '@/utils/statementFile'
 import { COMMON_SPACE, type Space } from '@/utils/spaces'
 import { toUserMessage } from '@/utils/firebaseErrors'
@@ -27,11 +28,12 @@ import { buildImportPreview, type PreviewRow } from '@/utils/statementImport'
 import styles from './ImportStatementPage.module.css'
 
 const MAX_BYTES = 5 * 1024 * 1024
-const FLAG_LABELS = { imported: 'Déjà importée', duplicate: 'Déjà saisie ? (même montant, même jour)', transfer: 'Virement entre vos comptes', toConfirm: 'Versement possible au budget commun : choisissez la personne', pairedTransfer: 'Autre côté d’un versement déjà compté : ignoré pour ne le compter qu’une fois' } as const
+const FLAG_LABELS = { imported: 'Déjà importée : ne sera pas recréée', deleted: 'Supprimée auparavant : ne ressuscite pas', ambiguous: 'Montant ambigu : choisissez la bonne lecture', duplicate: 'Doublon probable : comparez avec la saisie existante', transfer: 'Virement entre vos comptes', toConfirm: 'Versement possible au budget commun : choisissez la personne', pairedTransfer: 'Autre côté d’un versement déjà compté : ignoré pour ne le compter qu’une fois' } as const
 
 interface Parsed {
   rows: StatementRow[]
   skipped: number
+  info: StatementInfo
   from: string
   to: string
 }
@@ -42,10 +44,12 @@ export function ImportStatementPage() {
   const categories = useCategories(household.id, 'expense')
   const inputRef = useRef<HTMLInputElement>(null)
   const [parsed, setParsed] = useState<Parsed | null>(null)
-  const [overrides, setOverrides] = useState<Record<string, Partial<Pick<PreviewRow, 'include' | 'categoryId' | 'merchant' | 'date' | 'amountCents' | 'kind' | 'business' | 'contributorId' | 'categoryConfirmed'>>>>({})
+  const [overrides, setOverrides] = useState<Record<string, Partial<Pick<PreviewRow, 'include' | 'categoryId' | 'merchant' | 'date' | 'amountCents' | 'kind' | 'business' | 'contributorId' | 'categoryConfirmed' | 'flag' | 'replaceAuto'>>>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
   const [space, setSpace] = useState<Space>(COMMON_SPACE)
   const [fileName, setFileName] = useState<string | null>(null)
+  // Écart avec les soldes du relevé : à reconnaître explicitement avant d'importer.
+  const [acceptGap, setAcceptGap] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [importing, setImporting] = useState(false)
   const [result, setResult] = useState<ImportResult | null>(null)
@@ -55,16 +59,17 @@ export function ImportStatementPage() {
   const expenses = useExpensesRange(household.id, parsed && parsed.from < shiftMonth(current, -11) ? parsed.from : shiftMonth(current, -11), parsed && parsed.to > current ? parsed.to : current)
   const memory = useCategoryRules(household.id)
   const split = useBudgetSplit(household.id)
+  const deleted = useDeletedImports(household.id)
   const incomes = useIncomesRange(household.id, parsed && parsed.from < shiftMonth(current, -11) ? parsed.from : shiftMonth(current, -11), parsed && parsed.to > current ? parsed.to : current)
 
   const preview = useMemo(
     () => {
-      if (!(parsed && categories && expenses && incomes && memory && split)) return null
+      if (!(parsed && categories && expenses && incomes && memory && split && deleted)) return null
       // Versement prévu de chaque membre au budget commun : aide à reconnaître les virements d'apport (ex. 1 500 €).
       const plannedCommon = Object.fromEntries(Object.entries(split.plans).map(([uid, plan]) => [uid, plan.commonCents]))
-      return buildImportPreview(parsed.rows, { categories, expenses, incomes, rules: memory.rules, exact: memory.exact, business: memory.business, contributions: memory.contributions, members, plannedCommon })
+      return buildImportPreview(parsed.rows, { categories, expenses, incomes, rules: memory.rules, exact: memory.exact, business: memory.business, contributions: memory.contributions, members, plannedCommon, account: parsed.info.accountHint, deleted })
     },
-    [parsed, categories, expenses, incomes, memory, split, members],
+    [parsed, categories, expenses, incomes, memory, split, members, deleted],
   )
   // Frais d'entreprise : seulement dans un espace personnel. Une ligne cochée (ou retenue d'un relevé précédent) sans catégorie
   // reconnue va d'office dans « Abonnements pro » ou « Frais pro ».
@@ -88,18 +93,19 @@ export function ImportStatementPage() {
     setOverrides({})
     setParsed(null)
     setFileName(file.name.replace(/\.[^.]+$/, ''))
+    setAcceptGap(false)
     if (file.size > MAX_BYTES) return setError('Fichier trop volumineux (5 Mo maximum).')
     try {
       const outcome = await readStatementFile(file)
       if (!outcome.ok) return setError(outcome.error)
       const keys = outcome.rows.map((r) => monthKey(r.date)).sort()
-      setParsed({ rows: outcome.rows, skipped: outcome.skipped, from: keys[0]!, to: keys[keys.length - 1]! })
+      setParsed({ rows: outcome.rows, skipped: outcome.skipped, info: outcome.info, from: keys[0]!, to: keys[keys.length - 1]! })
     } catch (err) {
       setError(toUserMessage(err))
     }
   }
 
-  function setRow(id: string, changes: Partial<Pick<PreviewRow, 'include' | 'categoryId' | 'merchant' | 'date' | 'amountCents' | 'kind' | 'contributorId' | 'categoryConfirmed'>>) {
+  function setRow(id: string, changes: Partial<Pick<PreviewRow, 'include' | 'categoryId' | 'merchant' | 'date' | 'amountCents' | 'kind' | 'contributorId' | 'categoryConfirmed' | 'flag' | 'replaceAuto'>>) {
     setOverrides((o) => ({ ...o, [id]: { ...o[id], ...changes } }))
   }
 
@@ -116,10 +122,14 @@ export function ImportStatementPage() {
 
   function setAll(include: boolean) {
     if (!rows) return
-    // « Tout cocher » ne réactive jamais une ligne déjà importée, un autre côté de versement ou un versement non confirmé.
-    setOverrides((o) => Object.fromEntries(rows.map((r) => [r.id, { ...o[r.id], include: include && r.flag !== 'imported' && r.flag !== 'pairedTransfer' && r.flag !== 'toConfirm' }])))
+    // « Tout cocher » ne réactive jamais un doublon certain (déjà importée, supprimée auparavant), l'autre côté d'un versement,
+    // un versement non confirmé ni un montant ambigu : ces lignes se décident une à une.
+    const certain = new Set(['imported', 'deleted', 'pairedTransfer', 'toConfirm', 'ambiguous'])
+    setOverrides((o) => Object.fromEntries(rows.map((r) => [r.id, { ...o[r.id], include: include && !(r.flag && certain.has(r.flag)) }])))
   }
 
+  const balance = useMemo(() => (parsed ? checkStatementBalances(parsed.rows, parsed.info) : null), [parsed])
+  const gapBlocks = balance?.status === 'mismatch' && !acceptGap
   const selected = rows?.filter((r) => r.include) ?? []
   const selectedExpenses = selected.filter((r) => r.kind === 'expense')
   const selectedIncomes = selected.filter((r) => r.kind === 'income')
@@ -221,8 +231,19 @@ export function ImportStatementPage() {
                   {toCheck} dépense{toCheck > 1 ? 's' : ''} sans catégorie reconnue : choisissez-{toCheck > 1 ? 'les' : 'la'} ici, ou {toCheck > 1 ? 'elles iront' : 'elle ira'} dans « À classer » pour que vous les classiez ensuite, en un toucher. Rien n’est rangé sans votre accord.
                 </Notice>
               )}
+              {balance?.status === 'mismatch' && (
+                <Notice tone="danger">
+                  <strong>Le relevé ne retombe pas juste.</strong> {balance.detail} Écart : {formatCents(Math.abs(balance.gapCents))}.
+                  <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
+                    <input type="checkbox" checked={acceptGap} onChange={(e) => setAcceptGap(e.target.checked)} />
+                    J’ai vérifié : importer malgré l’écart
+                  </label>
+                </Notice>
+              )}
+              {balance?.status === 'ok' && <p className="subtle" style={{ fontSize: 'var(--text-sm)' }}>✓ {balance.detail}</p>}
+              {balance?.status === 'unknown' && <p className="subtle" style={{ fontSize: 'var(--text-sm)' }}>{balance.detail}</p>}
               <SegmentedControl label="Dépenses importées dans l'espace" value={space} onChange={setSpace} options={[{ value: COMMON_SPACE, label: 'Communes' }, { value: user.uid, label: `${members.find((m) => m.uid === user.uid)?.displayName ?? 'Moi'} (privé)` }]} />
-              <Button size="lg" block loading={importing} disabled={selected.length === 0 || !canWrite} onClick={() => void onImport()}>
+              <Button size="lg" block loading={importing} disabled={selected.length === 0 || !canWrite || gapBlocks} onClick={() => void onImport()}>
                 Importer {selected.length} opération{selected.length > 1 ? 's' : ''}
               </Button>
               <div className={styles.bar}>
@@ -258,6 +279,41 @@ export function ImportStatementPage() {
                       {row.date.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' })} · {row.label}
                     </span>
                     {row.flag && <span className={`${styles.chip} ${styles.chipWarn}`}>{FLAG_LABELS[row.flag]}</span>}
+                    {row.duplicateOf && (
+                      <span className={`${styles.sub} subtle`}>
+                        Déjà enregistré : « {row.duplicateOf.label} » · {row.duplicateOf.date.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' })} · {formatCents(row.duplicateOf.amountCents)}
+                      </span>
+                    )}
+                    {row.lookalike && !row.duplicateOf && (
+                      <span className={`${styles.sub} subtle`}>
+                        Même montant le {row.lookalike.date.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' })} (« {row.lookalike.label} ») : autre libellé, pas un doublon.
+                      </span>
+                    )}
+                    {row.ambiguousOptions && row.flag === 'ambiguous' && (
+                      <select
+                        className={styles.select}
+                        value=""
+                        aria-label={`Montant de ${row.merchant}`}
+                        onChange={(e) => {
+                          const chosen = Number(e.target.value)
+                          if (!Number.isNaN(chosen) && e.target.value !== '') setRow(row.id, { amountCents: Math.abs(chosen), kind: chosen < 0 ? 'expense' : 'income', flag: null, include: true })
+                        }}
+                      >
+                        <option value="">Choisir le montant…</option>
+                        {row.ambiguousOptions.map((cents) => (
+                          <option key={cents} value={cents}>
+                            {cents < 0 ? '−' : '+'}
+                            {formatCents(Math.abs(cents))}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {row.autoTwin && (
+                      <label className={styles.proCheck}>
+                        <input type="checkbox" checked={row.replaceAuto} onChange={(e) => setRow(row.id, { replaceAuto: e.target.checked })} aria-label={`Remplacer la dépense automatique de ${row.merchant}`} />
+                        Remplace la dépense automatique « {row.autoTwin.label} » du {row.autoTwin.date.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' })} (sans opération bancaire)
+                      </label>
+                    )}
                     {row.kind === 'income' && row.contributorSuggestions.length > 0 && !row.contributorId && (
                       <span className={styles.chip}>Peut-être : {row.contributorSuggestions.map((uid) => members.find((m) => m.uid === uid)?.displayName ?? 'Membre').join(' ou ')}</span>
                     )}

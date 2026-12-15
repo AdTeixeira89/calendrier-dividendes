@@ -4,6 +4,7 @@ import type { MonthKey } from '@/utils/month'
 import { monthTimestampRange } from '@/utils/month'
 import { createItem, createPrivateItem, deleteItem, deletePrivateItem, moveItem, updateItem, updatePrivateItem } from './repository'
 import { watchSharedAndPrivate } from './privateSpace'
+import { isImportedId, rememberDeletedImport } from './importTombstoneService'
 
 interface Actor {
   uid: string
@@ -34,7 +35,9 @@ export async function updateIncome(householdId: string, income: Income, changes:
   return moveItem(householdId, 'incomes', income.id, { ...current, ...stored(changes) }, nextPrivate, actor)
 }
 
-export function deleteIncome(householdId: string, income: Income, actor: Actor): Promise<void> {
+export async function deleteIncome(householdId: string, income: Income, actor: Actor): Promise<void> {
+  // Un revenu importé qu'on supprime ne doit pas ressusciter au réimport du même relevé.
+  if (isImportedId(income.id)) await rememberDeletedImport(householdId, income.id, Boolean(income.private), actor)
   return income.private ? deletePrivateItem(householdId, 'privateIncomes', income.id, actor) : deleteItem(householdId, 'incomes', income.id, actor)
 }
 

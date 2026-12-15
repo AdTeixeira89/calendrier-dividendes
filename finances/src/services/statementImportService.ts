@@ -7,7 +7,7 @@ import type { Category } from '@/types'
 import { UNCLASSIFIED_ID } from '@/utils/unclassified'
 import { saveCategoryRules } from './categoryRulesService'
 import { ensureProCategories } from './categoryService'
-import { createItemsOnce, createPrivateItemsOnce } from './repository'
+import { createItemsOnce, createPrivateItemsOnce, deleteItem, deletePrivateItem } from './repository'
 
 interface Actor {
   uid: string
@@ -85,6 +85,12 @@ export async function importStatement(householdId: string, rows: PreviewRow[], f
     })
   const sharedIncomes = incomeRows.filter((r) => r.shared).map((r) => r.item)
   const privateIncomes = incomeRows.filter((r) => !r.shared).map((r) => r.item)
+  // Une opération bancaire remplace l'ancienne dépense AUTOMATIQUE qui la doublait (créée sans opération derrière).
+  for (const r of rows) {
+    if (!r.autoTwin || !r.replaceAuto || r.kind !== 'expense') continue
+    if (r.autoTwin.private) await deletePrivateItem(householdId, 'privateExpenses', r.autoTwin.id, actor)
+    else await deleteItem(householdId, 'expenses', r.autoTwin.id, actor)
+  }
   const created =
     (personal ? await createPrivateItemsOnce(householdId, 'privateExpenses', expenses, actor) : await createItemsOnce(householdId, 'expenses', expenses, actor)) +
     (await createItemsOnce(householdId, 'incomes', sharedIncomes, actor)) +

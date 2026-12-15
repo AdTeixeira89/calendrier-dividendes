@@ -21,7 +21,8 @@ describe('relevé Excel', () => {
   })
 
   it('convertit les cellules comme un CSV (nombres à virgule, dates sans glissement)', () => {
-    expect(cellToText(-12.5)).toBe('-12,5')
+    // un nombre garde sa valeur exacte (jamais reconverti en texte français ambigu)
+    expect(cellToText(-12.5)).toBe('n:-12.5')
     expect(cellToText(new Date(Date.UTC(2026, 9, 6)))).toBe('06/10/2026')
     expect(cellToText(null)).toBe('')
     expect(cellToText('  CB   FNAC ')).toBe('CB FNAC')
