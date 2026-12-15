@@ -622,12 +622,70 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     eq(await p.evaluate(() => document.documentElement.getAttribute('data-bg')), 'aurore', 'thème par défaut : Aurore');
     await p.selectOption('#sTheme', 'dark'); eq(await p.evaluate(() => document.documentElement.getAttribute('data-theme')), 'dark', 'mode sombre');
     await p.click('#sBg [data-bg=saphir]'); eq(await p.evaluate(() => document.documentElement.getAttribute('data-bg')), 'saphir', 'fond Saphir');
-    const bg = await p.evaluate(() => getComputedStyle(document.body).getPropertyValue('--bg') || getComputedStyle(document.documentElement).getPropertyValue('--bg')); ok(bg.trim().toLowerCase() === '#0c1117', 'variables sombres appliquées : ' + bg);
+    const bg = await p.evaluate(() => getComputedStyle(document.body).getPropertyValue('--bg') || getComputedStyle(document.documentElement).getPropertyValue('--bg')); ok(bg.trim().toLowerCase() === '#08130e', 'variables sombres appliquées (Émeraude Pure, nuit) : ' + bg);
     await p.waitForTimeout(300); const s = await storeOf(p); eq([s.settings.theme, s.settings.bg], ['dark', 'saphir'], 'enregistré dans les paramètres (donc synchronisé avec le compte)');
     await p.goto(BASE + '/index.html', { waitUntil: 'commit' }); await p.waitForFunction(() => document.documentElement.hasAttribute('data-bg'), null, { timeout: 3000 });
     eq(await p.evaluate(() => [document.documentElement.getAttribute('data-theme'), document.documentElement.getAttribute('data-bg')]), ['dark', 'saphir'], 'appliqué dès le chargement (script d\'amorçage)');
     await p.waitForTimeout(700); await p.evaluate(() => go('settings')); await p.click('#sBg [data-bg=aucun]'); await p.selectOption('#sTheme', 'auto');
-    eq(await p.evaluate(() => [document.documentElement.getAttribute('data-theme'), getComputedStyle(document.body, '::before').display]), [null, 'none'], 'auto + fond sobre : aucun décor');
+    eq(await p.evaluate(() => [document.documentElement.getAttribute('data-theme'), getComputedStyle(document.body, '::before').display]), ['light', 'none'], 'auto (appareil clair) + fond sobre : aucun décor');
+    eq(p.errors, [], 'aucune erreur JS');
+  });
+
+
+  await test('thèmes : 4 palettes × jour/nuit sur Accueil, Portefeuille, Dividendes, Réglages, mobile et ordinateur : jetons appliqués, aucun débordement horizontal, aucune erreur', async () => {
+    const PALS = ['emeraude', 'saphir', 'graphite', 'ardoise'], PAGES_ = ['home', 'portfolio', 'dividends', 'settings'];
+    for (const vp of [{ width: 390, height: 800, mobile: true }, { width: 1280, height: 900 }]) {
+      const p = await device({ guest: true, seed: SEED(2), viewport: { width: vp.width, height: vp.height }, mobile: !!vp.mobile }); await p.open();
+      for (const pal of PALS) for (const mode of ['light', 'dark']) {
+        await p.evaluate(([pl, m]) => { state.settings.palette = pl; state.settings.theme = m; applyAppearance(); }, [pal, mode]);
+        for (const pg of PAGES_) {
+          await p.evaluate((x) => go(x), pg); await p.waitForTimeout(120);
+          const r = await p.evaluate(() => { const h = document.documentElement, cs = getComputedStyle(h); return { th: h.getAttribute('data-theme'), pal: h.getAttribute('data-palette'), bg: cs.getPropertyValue('--bg').trim(), acc: cs.getPropertyValue('--accent').trim(), over: h.scrollWidth - h.clientWidth }; });
+          eq([r.th, r.pal], [mode, pal], 'attributs ' + pal + '/' + mode + '/' + pg);
+          ok(r.bg && r.acc, 'jetons définis ' + pal + '/' + mode); ok(r.over <= 1, 'aucun débordement horizontal (' + vp.width + ' px, ' + pal + ' ' + mode + ' ' + pg + ') : ' + r.over);
+          if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/theme-' + vp.width + '-' + pal + '-' + mode + '-' + pg + '.png' });
+        }
+      }
+      eq(p.errors, [], 'aucune erreur JS (' + vp.width + ')');
+    }
+  });
+
+  await test('thèmes : accent identique jour / nuit (même teinte), contraste du texte, choix mémorisé et appliqué dès le chargement ; Automatique suit l\'appareil ou l\'heure (7 h – 19 h)', async () => {
+    const p = await device({ guest: true, seed: SEED(2) }); await p.open(); await p.evaluate(() => go('settings')); await p.waitForTimeout(200);
+    eq(await p.evaluate(() => [document.documentElement.getAttribute('data-palette'), state.settings.theme]), ['emeraude', 'auto'], 'défaut : Émeraude Pure + Automatique');
+    eq(await p.locator('#sPal [data-pal]').count(), 4, 'quatre vignettes de thème'); eq(await p.locator('#sPal .pal-prev').count(), 8, 'aperçu jour et nuit pour chacune');
+    ok(await p.locator('#sTheme option').allInnerTexts().then((t) => t.join('|') === 'Automatique|Jour|Nuit'), 'modes : Automatique, Jour, Nuit');
+    await p.click('#sPal [data-pal=saphir]'); await p.selectOption('#sTheme', 'dark'); await p.waitForTimeout(200);
+    const lum = (c) => { const m = c.match(/\d+/g).slice(0, 3).map(Number).map((v) => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }); return .2126 * m[0] + .7152 * m[1] + .0722 * m[2]; };
+    const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+    const tok = (mode, pal) => p.evaluate(([m, pl]) => { state.settings.palette = pl; state.settings.theme = m; applyAppearance(); const cs = getComputedStyle(document.documentElement), g = (k) => { const e = document.createElement('i'); e.style.color = cs.getPropertyValue(k); document.body.appendChild(e); const c = getComputedStyle(e).color; e.remove(); return c; }; return { bg: g('--bg'), surface: g('--surface'), text: g('--text'), muted: g('--muted'), faint: g('--faint'), accent: g('--accent'), onAccent: g('--on-accent'), warn: g('--warn'), danger: g('--danger') }; }, [mode, pal]);
+    for (const pal of ['emeraude', 'saphir', 'graphite', 'ardoise']) for (const mode of ['light', 'dark']) {
+      const t = await tok(mode, pal);
+      ok(cr(t.text, t.surface) >= 7 && cr(t.muted, t.surface) >= 4.5 && cr(t.muted, t.bg) >= 4.5 && cr(t.faint, t.surface) >= 4.5, 'contraste du texte ' + pal + ' ' + mode);
+      ok(cr(t.onAccent, t.accent) >= 4.5 && cr(t.accent, t.surface) >= 4.5 && cr(t.warn, t.surface) >= 4.5 && cr(t.danger, t.surface) >= 4.5, 'accent, avertissement et erreur lisibles ' + pal + ' ' + mode);
+    }
+    await p.evaluate(() => { state.settings.palette = 'saphir'; state.settings.theme = 'dark'; applyAppearance(); saveState(); }); await p.waitForTimeout(300);
+    await p.goto(BASE + '/index.html', { waitUntil: 'commit' }); await p.waitForFunction(() => document.documentElement.hasAttribute('data-palette'), null, { timeout: 3000 });
+    eq(await p.evaluate(() => [document.documentElement.getAttribute('data-theme'), document.documentElement.getAttribute('data-palette')]), ['dark', 'saphir'], 'appliqué dès le chargement');
+    await p.waitForTimeout(700);
+    // automatique : selon l'heure (jour de 7 h à 19 h)
+    const hourMode = (h) => p.evaluate((hr) => { const D = Date; window.Date = class extends D { getHours() { return hr; } }; state.settings.theme = 'auto'; state.settings.autoBy = 'hours'; applyAppearance(); const r = document.documentElement.getAttribute('data-theme'); window.Date = D; return r; }, h);
+    eq([await hourMode(6), await hourMode(7), await hourMode(12), await hourMode(18), await hourMode(19), await hourMode(23)], ['dark', 'light', 'light', 'light', 'dark', 'dark'], 'automatique selon l\'heure : nuit avant 7 h et à partir de 19 h');
+    await p.evaluate(() => { state.settings.autoBy = 'system'; applyAppearance(); }); eq(await p.evaluate(() => document.documentElement.getAttribute('data-theme')), 'light', 'automatique selon l\'appareil (clair dans ce navigateur)');
+    eq(p.errors, [], 'aucune erreur JS');
+  });
+
+  await test('navigation mobile : 4 onglets (Répartition tout à droite) + « + » central, sans Scanner dans la barre ; « ⋯ » ouvre Scanner et Réglages ; sélecteur de portefeuille non tronqué', async () => {
+    const seed = SEED(2); seed.accounts = [{ id: 'main', name: 'Compte-titres ordinaire principal' }, { id: 'x', name: 'PEA Trade Republic' }];
+    const p = await device({ guest: true, seed, viewport: { width: 390, height: 800 }, mobile: true }); await p.open(); await p.waitForTimeout(300);
+    const tabs = await p.locator('.tabbar [data-go]').evaluateAll((els) => els.map((e) => e.dataset.go)); eq(tabs, ['home', 'portfolio', 'dividends', 'allocation'], 'quatre onglets, Répartition à droite, pas de Scanner ni de Réglages');
+    eq(await p.locator('#plusBtn').count(), 1, 'bouton « + » central'); const xs = await p.evaluate(() => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return b.left + b.width / 2; }; return [r('.tabbar [data-go=portfolio]'), r('#plusBtn'), r('.tabbar [data-go=dividends]')]; }); ok(xs[0] < xs[1] && xs[1] < xs[2] && Math.abs(xs[1] - 195) < 8, '« + » au centre : ' + xs.map(Math.round));
+    await p.click('#plusBtn'); await p.waitForSelector('.pop-menu.plus'); const plusItems = await p.locator('.pop-menu.plus button').allInnerTexts(); ok(plusItems.length === 3 && /Ajouter un actif/.test(plusItems[0]), 'actions du « + » : ' + plusItems.join(' | '));
+    await p.keyboard.press('Escape'); await p.waitForTimeout(100); eq(await p.locator('.pop-menu').count(), 0, 'menu refermé');
+    await p.click('#moreBtn'); await p.waitForSelector('.pop-menu.more'); eq((await p.locator('.pop-menu.more button').allInnerTexts()).map((x) => x.trim()), ['Scanner', 'Réglages'], 'menu ⋯ : Scanner, Réglages');
+    await p.click('.pop-menu.more button >> nth=1'); await p.waitForTimeout(300); ok(p.url().endsWith('#/parametres'), 'Réglages ouvert : ' + p.url());
+    await p.selectOption('#acctSel', 'x'); const sel = await p.evaluate(() => { const e = document.querySelector('#acctSel'); const r = e.getBoundingClientRect(); return { w: r.width, sw: e.scrollWidth, cw: e.clientWidth, over: document.documentElement.scrollWidth - document.documentElement.clientWidth }; });
+    ok(sel.w >= 150 && sel.sw <= sel.cw + 2 && sel.over <= 1, 'sélecteur de portefeuille entier, sans débordement : ' + JSON.stringify(sel));
     eq(p.errors, [], 'aucune erreur JS');
   });
 

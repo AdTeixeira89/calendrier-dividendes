@@ -15,7 +15,7 @@ function defaultState() {
     meta: { uid: null, remoteBase: 0, dirty: false, lastMarketUpdate: null },
     holdings: [], payments: [], transactions: [], archive: [],
     accounts: [{ id: 'main', name: 'Mon portefeuille' }],
-    settings: { relayUrl: '', baseCurrency: 'EUR', incomeMode: 'gross', theme: 'auto', bg: 'aurore', autoLogos: true, tickerAuto: true, autoRefresh: true, notify: false, columns: {} },
+    settings: { relayUrl: '', baseCurrency: 'EUR', incomeMode: 'gross', theme: 'auto', autoBy: 'system', palette: 'emeraude', bg: 'aurore', autoLogos: true, tickerAuto: true, autoRefresh: true, notify: false, columns: {} },
     sent: { days: {}, months: {} }
   };
 }
@@ -625,13 +625,28 @@ function pageFromHash() {
 
 function buildShell() {
   const nav = Object.keys(PAGES).map((k) => '<button class="nav-link" type="button" data-go="' + k + '">' + icon(PAGES[k].icon) + '<span>' + PAGES[k].label.replace('Calendrier des dividendes', 'Calendrier') + '</span></button>').join('');
-  const tabs = Object.keys(PAGES).map((k) => '<button type="button" data-go="' + k + '">' + icon(PAGES[k].icon) + '<span>' + (PAGES[k].short || PAGES[k].label) + '</span></button>').join('');
+  const tab = (k) => '<button type="button" data-go="' + k + '">' + icon(PAGES[k].icon) + '<span>' + (PAGES[k].short || PAGES[k].label) + '</span></button>';
+  /* 4 onglets (Répartition tout à droite) et le « + » central ; Scanner et Réglages sont dans le menu « ⋯ » */
+  const tabs = tab('home') + tab('portfolio') + '<button type="button" class="tab-plus" id="plusBtn" aria-haspopup="menu" aria-expanded="false" aria-label="Ajouter"><span class="plus-fab">' + icon('plus') + '</span><span class="lbl">Ajouter</span></button>' + tab('dividends') + tab('allocation');
   $('#app').innerHTML = '<aside class="sidebar"><div class="brand"><img src="logo.svg" alt="">StockPilot</div>' + nav + '<div class="spacer"></div>' +
     '<div class="side-foot"><div id="syncChipSide"></div><div class="muted" style="font-size:12px;padding:0 4px" id="whoSide"></div></div></aside>' +
-    '<div class="nav-scrim" id="navScrim"></div><div class="main-col"><header class="topbar"><button class="rf-btn nav-burger" type="button" id="navBurger" aria-label="Menu" aria-expanded="false">' + icon('menu') + '</button><div class="brand-m"><img src="logo.svg" alt=""><span class="t">StockPilot</span></div><span class="grow"></span><button class="rf-btn bell-btn" type="button" id="bellBtn" aria-haspopup="dialog" aria-expanded="false" aria-label="Notifications">' + icon('bell') + '<span class="bell-badge hide"></span></button><button class="rf-btn" type="button" data-rf-btn aria-label="Actualiser">' + icon('refresh') + '</button>' +
+    '<div class="nav-scrim" id="navScrim"></div><div class="main-col"><header class="topbar"><button class="rf-btn nav-burger" type="button" id="navBurger" aria-label="Menu" aria-expanded="false">' + icon('menu') + '</button><div class="brand-m"><img src="logo.svg" alt=""><span class="t">StockPilot</span></div><span class="grow"></span><button class="rf-btn bell-btn" type="button" id="bellBtn" aria-haspopup="dialog" aria-expanded="false" aria-label="Notifications">' + icon('bell') + '<span class="bell-badge hide"></span></button><button class="rf-btn" type="button" data-rf-btn aria-label="Actualiser">' + icon('refresh') + '</button><button class="rf-btn more-btn" type="button" id="moreBtn" aria-haspopup="menu" aria-expanded="false" aria-label="Plus">' + icon('more') + '</button>' +
     '<label class="sr" for="acctSel">Portefeuille</label><select id="acctSel" style="min-height:36px"></select><span id="syncChipTop"></span></header>' +
     '<main id="page" tabindex="-1"></main></div><nav class="tabbar" aria-label="Navigation">' + tabs + '</nav>';
   $$('[data-go]').forEach((b) => b.addEventListener('click', () => { document.body.classList.remove('nav-open'); go(b.dataset.go); }));
+  /* menus contextuels : « + » (actions principales) et « ⋯ » (Scanner, Réglages) */
+  const closeMenus = () => { $$('.pop-menu').forEach((m) => m.remove()); ['plusBtn', 'moreBtn'].forEach((i) => { const b = $('#' + i); if (b) b.setAttribute('aria-expanded', 'false'); }); };
+  const openMenu = (btn, cls, items) => {
+    const was = btn.getAttribute('aria-expanded') === 'true'; closeMenus(); if (was) return; btn.setAttribute('aria-expanded', 'true');
+    const m = document.createElement('div'); m.className = 'pop-menu ' + cls; m.setAttribute('role', 'menu');
+    m.innerHTML = items.map((it, i) => '<button type="button" role="menuitem" data-mi="' + i + '">' + icon(it.icon) + '<span>' + it.label + '</span></button>').join('');
+    document.body.appendChild(m); $$('[data-mi]', m).forEach((b) => b.addEventListener('click', () => { closeMenus(); items[Number(b.dataset.mi)].run(); }));
+    const f = $('[data-mi]', m); if (f) f.focus();
+  };
+  const plus = $('#plusBtn'), more = $('#moreBtn');
+  if (plus) plus.onclick = (e) => { e.stopPropagation(); openMenu(plus, 'plus', [{ icon: 'plus', label: 'Ajouter un actif', run: () => openHoldingModal(null) }, { icon: 'coins', label: 'Saisir un dividende reçu', run: () => openPaymentModal(null) }, { icon: 'upload', label: 'Importer un relevé ou des transactions', run: () => openImportTransactions() }]); };
+  if (more) more.onclick = (e) => { e.stopPropagation(); openMenu(more, 'more', [{ icon: 'scan', label: 'Scanner', run: () => go('scanner') }, { icon: 'settings', label: 'Réglages', run: () => go('settings') }]); };
+  document.addEventListener('click', (e) => { if (!e.target.closest('.pop-menu')) closeMenus(); }); document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenus(); });
   const burger = $('#navBurger'), scrim = $('#navScrim'), setNav = (o) => { document.body.classList.toggle('nav-open', o); if (burger) burger.setAttribute('aria-expanded', String(o)); };
   if (burger) burger.onclick = () => setNav(!document.body.classList.contains('nav-open')); if (scrim) scrim.onclick = () => setNav(false);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('nav-open')) setNav(false); });
@@ -648,13 +663,27 @@ function renderSyncChip() {
   const a = $('#syncChipSide'), b = $('#syncChipTop'); if (a) a.innerHTML = html; if (b) b.innerHTML = html;
   const w = $('#whoSide'); if (w) w.textContent = user ? user.email : '';
 }
-/* Apparence : mode clair / sombre / auto et thème de fond (copie locale pour éviter tout flash au démarrage). */
+/* Apparence : palette (4 thèmes), mode Jour / Nuit / Automatique (selon l'appareil ou selon l'heure : jour de 7 h à 19 h) et fond ; copie locale pour éviter tout clignotement au démarrage.
+   data-theme est toujours résolu en « light » ou « dark » : les palettes n'ont qu'un jeu de variables par mode. */
+const PALETTES = [['emeraude', 'Émeraude Pure'], ['saphir', 'Saphir Nuit'], ['graphite', 'Graphite & Or'], ['ardoise', 'Ardoise & Corail']];
+function resolveTheme(s) {
+  const t = (s && s.theme) || 'auto'; if (t === 'light' || t === 'dark') return t;
+  if (s && s.autoBy === 'hours') { const hr = new Date().getHours(); return hr >= 7 && hr < 19 ? 'light' : 'dark'; }
+  return window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
 function applyAppearance() {
-  const h = document.documentElement, t = state.settings.theme || 'auto', b = state.settings.bg || 'aurore';
-  if (t === 'auto') h.removeAttribute('data-theme'); else h.setAttribute('data-theme', t);
+  const h = document.documentElement, st = state.settings, t = st.theme || 'auto', b = st.bg || 'aurore', pal = PALETTES.some((x) => x[0] === st.palette) ? st.palette : 'emeraude';
+  h.setAttribute('data-theme', resolveTheme(st)); h.setAttribute('data-palette', pal);
   h.setAttribute('data-bg', b);
-  const nv = ['top', 'side', 'menu'].indexOf(state.settings.navLayout) >= 0 ? state.settings.navLayout : 'top'; h.setAttribute('data-nav', nv);
-  try { localStorage.setItem('dca_look', JSON.stringify({ theme: t, bg: b, nav: nv })); } catch (e) { /* ignoré */ }
+  const nv = ['top', 'side', 'menu'].indexOf(st.navLayout) >= 0 ? st.navLayout : 'top'; h.setAttribute('data-nav', nv);
+  try { localStorage.setItem('dca_look', JSON.stringify({ theme: t, autoBy: st.autoBy || 'system', palette: pal, bg: b, nav: nv })); } catch (e) { /* ignoré */ }
+  try { const bgc = getComputedStyle(h).getPropertyValue('--bg').trim(); document.querySelectorAll('meta[name="theme-color"]').forEach((m) => { m.removeAttribute('media'); if (bgc) m.setAttribute('content', bgc); }); } catch (e) { /* ignoré */ }
+}
+/* Mode automatique : suit l'appareil (changement de réglage système) ou l'heure (toutes les 5 minutes et au retour sur l'application). */
+function watchAutoTheme() {
+  const again = () => { if (state && state.settings && (state.settings.theme || 'auto') === 'auto') applyAppearance(); };
+  try { const mq = matchMedia('(prefers-color-scheme: dark)'); if (mq.addEventListener) mq.addEventListener('change', again); } catch (e) { /* ignoré */ }
+  setInterval(again, 5 * 60 * 1000); document.addEventListener('visibilitychange', () => { if (!document.hidden) again(); });
 }
 function renderShell() {
   applyAppearance();
@@ -846,7 +875,7 @@ function startApp() {
   { let ch = false; (state.accounts || []).forEach((ac) => { if (ac && ac.cash && Number(ac.cash.monthly) > 0 && !ac.cash.monthlyFrom) { ac.cash.monthlyFrom = todayISO(); ch = true; } }); if (ch) saveState(); }
   if (!appStarted) {
     appStarted = true;
-    buildShell();
+    buildShell(); watchAutoTheme();
     view.page = pageFromHash();
     window.addEventListener('hashchange', () => { const tab = view.divTab, p = pageFromHash(); if (p !== view.page || (p === 'dividends' && tab !== view.divTab)) { view.page = p; renderPage(); } });
     window.addEventListener('online', () => { if (Cloud.user()) { pullIfChanged(); if (state.meta.dirty) scheduleSync(); } });
