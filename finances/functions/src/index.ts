@@ -13,7 +13,9 @@ import { ClaudeProvider, InvalidAIResponseError, type StructuredAnswer } from '.
 import { deleteAccountData } from './accountDeletion.js'
 import { handleAuditEvent } from './audit.js'
 import { migrateHousehold } from './privacyMigration.js'
-import { notifyNewAlerts, sendToSubscriptions, type PushSender } from './alertsJob.js'
+import { notifyNewAlerts, parisCalendar, sendToSubscriptions, type PushSender } from './alertsJob.js'
+import { readStartDay } from './period.js'
+import { budgetMonthKey, closedBudgetMonth } from './shared/budgetMonth.js'
 import { computeHouseholdFacts, type HouseholdFacts } from './context.js'
 import { VAPID_PUBLIC_KEY } from './shared/push.js'
 
@@ -31,13 +33,25 @@ function isConfigured(apiKey: string): boolean {
   return apiKey.length > 0 && apiKey !== NOT_CONFIGURED
 }
 
-function currentMonthKey(date = new Date()): string {
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`
+/** Mois comptable d'une date à Paris, selon le jour de début du foyer (6 par défaut). */
+async function householdBudgetMonth(householdId: string, now = new Date()): Promise<{ month: string; startDay: number; today: Date }> {
+  const { today } = parisCalendar(now)
+  const startDay = await readStartDay(getFirestore(), householdId)
+  return { month: budgetMonthKey(today, startDay), startDay, today }
 }
 
-function previousMonthKey(date = new Date()): string {
-  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - 1, 1))
-  return currentMonthKey(d)
+/** Questions IA autorisées par personne et par jour (coût et abus). */
+const AI_DAILY_QUOTA = 20
+
+async function consumeAiQuota(uid: string, now = new Date()): Promise<void> {
+  const { today } = parisCalendar(now)
+  const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  const ref = getFirestore().collection('users').doc(uid).collection('aiUsage').doc(day)
+  await getFirestore().runTransaction(async (tx) => {
+    const used = ((await tx.get(ref)).data()?.count as number | undefined) ?? 0
+    if (used >= AI_DAILY_QUOTA) throw new HttpsError('resource-exhausted', `Limite atteinte : ${AI_DAILY_QUOTA} questions par jour. Réessayez demain.`)
+    tx.set(ref, { count: used + 1, day })
+  })
 }
 
 async function assertMember(householdId: string, uid: string): Promise<void> {
@@ -71,7 +85,9 @@ export const askFinance = onCall({ secrets: [ANTHROPIC_API_KEY] }, async (reques
     throw new HttpsError('failed-precondition', "IA indisponible : la clé n'est pas encore configurée pour ce foyer.")
   }
 
-  const facts = await computeHouseholdFacts(getFirestore(), householdId, currentMonthKey())
+  await consumeAiQuota(uid)
+  const { month } = await householdBudgetMonth(householdId)
+  const facts = await computeHouseholdFacts(getFirestore(), householdId, month)
 
   try {
     const provider = new ClaudeProvider(apiKey)
@@ -119,16 +135,22 @@ async function generateMonthlyReport(householdId: string, monthKey: string, apiK
     })
 }
 
-/** Bilan mensuel automatique : le 6 de chaque mois (le mois budgétaire s'est terminé le 5), pour tous les foyers. */
-export const monthlyReport = onSchedule({ schedule: '0 6 6 * *', timeZone: 'Europe/Paris', secrets: [ANTHROPIC_API_KEY] }, async () => {
+/**
+ * Bilan mensuel automatique : chaque matin, pour les foyers dont le mois comptable vient de se terminer (le jour de
+ * début du mois). Le bilan porte sur le mois CLOS (la veille du jour de début), pas sur le mois qui commence.
+ */
+export const monthlyReport = onSchedule({ schedule: '0 6 * * *', timeZone: 'Europe/Paris', secrets: [ANTHROPIC_API_KEY] }, async () => {
   const db = getFirestore()
-  const monthKey = previousMonthKey()
-  const households = await db.collection('households').get()
   const rawKey = ANTHROPIC_API_KEY.value()
   const apiKey = isConfigured(rawKey) ? rawKey : undefined
+  const households = await db.collection('households').get()
 
   for (const household of households.docs) {
     try {
+      const { today, startDay } = await householdBudgetMonth(household.id)
+      if (today.getDate() !== startDay) continue
+      const monthKey = closedBudgetMonth(today, startDay)
+      if ((await household.ref.collection('reports').doc(monthKey).get()).exists) continue
       await generateMonthlyReport(household.id, monthKey, apiKey)
     } catch (err) {
       logger.error(`Échec du bilan mensuel pour le foyer ${household.id}`, err)

@@ -50,28 +50,46 @@ export function assetValueAt(asset: Asset, date: Date): Cents | null {
   return known
 }
 
+/**
+ * Capital restant dû d'une dette à une date, d'après son historique (valeur à chaque mise à jour). Sans historique, on ne
+ * connaît que la valeur actuelle, valable depuis la dernière mise à jour. `null` avant : jamais la valeur d'aujourd'hui
+ * plaquée sur le passé.
+ */
+export function debtValueAt(debt: Debt, date: Date): Cents | null {
+  const timeline = (debt.outstandingHistory?.length ? debt.outstandingHistory : [{ valueCents: debt.outstandingCents, date: debt.updatedAt ?? debt.createdAt }])
+    .map((h) => ({ date: h.date.toDate(), valueCents: h.valueCents }))
+    .sort((a, b) => a.date.getTime() - b.date.getTime())
+  let known: Cents | null = null
+  for (const point of timeline) {
+    if (point.date.getTime() > date.getTime()) break
+    known = point.valueCents
+  }
+  return known
+}
+
 export interface NetWorthPoint {
   month: MonthKey
   netWorthCents: Cents
 }
 
 /**
- * Évolution du patrimoine net sur une liste de mois : actifs reconstitués
- * depuis leur historique de valorisation, dettes au montant actuel (faute
- * d'historique — même approximation que le reste de l'app, cf. Analyse).
- * Les mois antérieurs à toute valorisation sont omis : afficher « dettes
- * seules » avant que le suivi ait commencé serait une donnée inventée.
+ * Évolution du patrimoine net sur une liste de mois, SANS réécrire le passé : actifs ET dettes sont reconstitués depuis
+ * leur historique de valorisation. Un mois n'est affiché que si tous les actifs et toutes les dettes y sont connus ;
+ * avant, le suivi n'avait pas commencé : afficher une valeur serait une donnée inventée.
  */
 export function netWorthTrend(assets: Asset[], debts: Debt[], months: MonthKey[]): NetWorthPoint[] {
-  const activeDebtsTotal = totalDebtsOutstandingCents(debts)
   const points: NetWorthPoint[] = []
   for (const month of months) {
     const { end } = monthRange(month)
     const asOf = new Date(end.getTime() - 1)
-    const values = activeAssets(assets).map((a) => assetValueAt(a, asOf))
-    if (points.length === 0 && values.every((v) => v === null)) continue
-    const assetsTotal = values.reduce<Cents>((total, v) => total + (v ?? 0), 0)
-    points.push({ month, netWorthCents: assetsTotal - activeDebtsTotal })
+    const assetValues = activeAssets(assets).map((a) => assetValueAt(a, asOf))
+    const debtValues = debts.filter((d) => !d.archived).map((d) => debtValueAt(d, asOf))
+    if (assetValues.every((v) => v === null)) continue
+    // Une dette dont on ne connaît pas encore le capital à cette date : le mois n'est pas affichable.
+    if (debtValues.some((v) => v === null)) continue
+    const assetsTotal = assetValues.reduce<Cents>((total, v) => total + (v ?? 0), 0)
+    const debtsTotal = debtValues.reduce<Cents>((total, v) => total + (v ?? 0), 0)
+    points.push({ month, netWorthCents: assetsTotal - debtsTotal })
   }
   return points
 }

@@ -1,9 +1,9 @@
 import type { Cents } from '@/types'
 import type { Expense } from '@/types/expense'
 import type { Income } from '@/types/income'
-import { budgetMonthBounds, expenseBudgetMonth } from './budgetMonth'
-import { revenueOnly } from './revenue'
-import { formatMonthKey, monthKey, monthRange, shiftMonth, type MonthKey } from './month'
+import { budgetMonthBounds, budgetMonthKey, expenseBudgetMonth } from './budgetMonth'
+import { reimbursementsOfSpace, revenueOnly } from './revenue'
+import { formatMonthKey, shiftMonth, type MonthKey } from './month'
 
 export type TrendPeriod = '1m' | '3m' | '6m' | '12m' | 'all'
 
@@ -30,11 +30,11 @@ export function periodFirstMonth(period: TrendPeriod, month: MonthKey): MonthKey
   return shiftMonth(month, -(MONTHS_BY_PERIOD[period] - 1))
 }
 
-/** Début de la plage de revenus à lire dans Firestore pour la période demandée (mois civils). */
+/** Début de la plage de revenus à lire dans Firestore pour la période demandée (mois comptables). */
 export function periodStart(period: TrendPeriod, month: MonthKey): Date {
-  if (period === '1m') return monthRange(month).start
+  if (period === '1m') return budgetMonthBounds(month).start
   if (period === 'all') return new Date(2000, 0, 1)
-  return monthRange(shiftMonth(month, -(MONTHS_BY_PERIOD[period] - 1))).start
+  return budgetMonthBounds(shiftMonth(month, -(MONTHS_BY_PERIOD[period] - 1))).start
 }
 
 function shortMonth(key: MonthKey, withYear: boolean): string {
@@ -47,11 +47,13 @@ const WEEK_COUNT = 4
 /**
  * Points du graphique : par semaine pour « 1 mois » (le mois budgétaire du 6 au 5), par mois sinon.
  * Les dépenses courantes sont rangées par mois budgétaire (celles du 1er au 5 comptent pour le mois précédent) ;
- * les récurrentes et mensualités de prêt dans le mois de leur date ; les revenus restent par mois civil.
+ * toutes les opérations (récurrentes et prêts compris) suivent la même règle de mois, revenus compris.
  */
-export function buildPeriodPoints(period: TrendPeriod, month: MonthKey, expenses: Expense[], allIncomes: Income[]): PeriodPoint[] {
-  // Les versements au budget commun sont des transferts : jamais dans les revenus des tendances.
+export function buildPeriodPoints(period: TrendPeriod, month: MonthKey, expenses: Expense[], allIncomes: Income[], space: 'shared' | 'personal' = 'shared'): PeriodPoint[] {
+  // Ni versements au budget commun (transferts) ni remboursements dans les revenus : un remboursement annule une dépense.
   const incomes = revenueOnly(allIncomes)
+  const refunds = reimbursementsOfSpace(allIncomes, space)
+  const net = (spent: number, refunded: number) => Math.max(0, spent - refunded)
   if (period === '1m') {
     const { start, end } = budgetMonthBounds(month)
     const dayMs = 86_400_000
@@ -74,13 +76,16 @@ export function buildPeriodPoints(period: TrendPeriod, month: MonthKey, expenses
     return Array.from({ length: WEEK_COUNT }, (_, week) => ({
       label: label(week),
       incomeCents: incomes.filter((i) => weekOf(i.date.toDate()) === week).reduce((t, i) => t + i.amountCents, 0),
-      expenseCents: expenses.filter((e) => expenseWeekOf(e) === week).reduce((t, e) => t + e.amountCents, 0),
+      expenseCents: net(
+        expenses.filter((e) => expenseWeekOf(e) === week).reduce((t, e) => t + e.amountCents, 0),
+        refunds.filter((r) => weekOf(r.date.toDate()) === week).reduce((t, r) => t + r.amountCents, 0),
+      ),
     }))
   }
 
   let first: MonthKey
   if (period === 'all') {
-    const dates = [...expenses.map((e) => expenseBudgetMonth(e)), ...incomes.map((i) => monthKey(i.date.toDate()))]
+    const dates = [...expenses.map((e) => expenseBudgetMonth(e)), ...incomes.map((i) => budgetMonthKey(i.date.toDate()))]
     const earliest = dates.length > 0 ? dates.reduce((a, b) => (a < b ? a : b)) : month
     const previous = shiftMonth(month, -1)
     first = earliest < previous ? earliest : previous
@@ -93,7 +98,10 @@ export function buildPeriodPoints(period: TrendPeriod, month: MonthKey, expenses
   const withYear = months.length > 6
   return months.map((m) => ({
     label: shortMonth(m, withYear),
-    incomeCents: incomes.filter((i) => monthKey(i.date.toDate()) === m).reduce((t, i) => t + i.amountCents, 0),
-    expenseCents: expenses.filter((e) => expenseBudgetMonth(e) === m).reduce((t, e) => t + e.amountCents, 0),
+    incomeCents: incomes.filter((i) => budgetMonthKey(i.date.toDate()) === m).reduce((t, i) => t + i.amountCents, 0),
+    expenseCents: net(
+      expenses.filter((e) => expenseBudgetMonth(e) === m).reduce((t, e) => t + e.amountCents, 0),
+      refunds.filter((r) => budgetMonthKey(r.date.toDate()) === m).reduce((t, r) => t + r.amountCents, 0),
+    ),
   }))
 }

@@ -1,7 +1,8 @@
 import type { Cents } from '@/types'
 import type { Expense } from '@/types/expense'
 import type { Income } from '@/types/income'
-import { revenueOnly } from './revenue'
+import { savingsRate as sharedSavingsRate } from '@shared/indicators'
+import { reimbursementsOfSpace, revenueOnly } from './revenue'
 
 export interface MonthlySummary {
   incomeCents: Cents
@@ -18,17 +19,22 @@ export function sumCents(items: { amountCents: Cents }[]): Cents {
   return items.reduce((total, item) => total + item.amountCents, 0)
 }
 
-export function summarizeMonth(expenses: Expense[], incomes: Income[]): MonthlySummary {
-  // Revenus au sens propre : un versement au budget commun est un transfert, pas un revenu.
+/**
+ * Résumé d'un mois comptable. `expenses` est l'ensemble des dépenses de l'espace affiché (commun ou personnel) ;
+ * un remboursement du MÊME espace annule une partie de ces dépenses (il n'est jamais un revenu), sans les rendre négatives.
+ */
+export function summarizeMonth(expenses: Expense[], incomes: Income[], space: 'shared' | 'personal' = 'shared'): MonthlySummary {
+  // Revenus au sens propre : ni versement au budget commun (transfert), ni remboursement.
   const incomeCents = sumCents(revenueOnly(incomes))
-  const expenseCents = sumCents(expenses)
+  const refundCents = sumCents(reimbursementsOfSpace(incomes, space))
+  const expenseCents = Math.max(0, sumCents(expenses) - refundCents)
   const recurringCents = sumCents(expenses.filter((e) => e.kind === 'recurring'))
   const savingsCents = incomeCents - expenseCents
   return {
     incomeCents,
     expenseCents,
     savingsCents,
-    savingsRate: incomeCents > 0 ? (savingsCents / incomeCents) * 100 : null,
+    savingsRate: sharedSavingsRate(incomeCents, expenseCents),
     livingAllowanceCents: incomeCents - recurringCents,
   }
 }
@@ -46,7 +52,7 @@ export function withDebtCharges(summary: MonthlySummary, debtMonthlyCents: Cents
     incomeCents: summary.incomeCents,
     expenseCents,
     savingsCents,
-    savingsRate: summary.incomeCents > 0 ? (savingsCents / summary.incomeCents) * 100 : null,
+    savingsRate: sharedSavingsRate(summary.incomeCents, expenseCents),
     livingAllowanceCents: summary.livingAllowanceCents - debtMonthlyCents,
   }
 }

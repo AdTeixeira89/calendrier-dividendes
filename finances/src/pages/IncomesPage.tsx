@@ -11,13 +11,13 @@ import { useHousehold } from '@/hooks/useHousehold'
 import { useMonthNav } from '@/hooks/useMonthNav'
 import { useMonthlyIncomes } from '@/hooks/useMonthlyIncomes'
 import type { Income } from '@/types'
-import { currentMonthKey } from '@/utils/month'
+import { budgetPeriodCaption, defaultDateForMonth } from '@/utils/budgetMonth'
 import { sumCents } from '@/utils/monthlyStats'
 import { revenueOnly } from '@/utils/revenue'
 
 export function IncomesPage() {
   const { household, canWrite } = useHousehold()
-  const { month, setMonth } = useMonthNav()
+  const { month, setMonth } = useMonthNav('budget')
   const incomes = useMonthlyIncomes(household.id, month)
   const [params, setParams] = useSearchParams()
   const [editing, setEditing] = useState<Income | undefined>(undefined)
@@ -38,7 +38,10 @@ export function IncomesPage() {
   return (
     <div className="stack animate-in">
       <PageHeader title="Revenus" />
-      <MonthNav month={month} onChange={setMonth} />
+      <MonthNav month={month} onChange={setMonth} kind="budget" />
+      <p className="subtle" style={{ fontSize: 'var(--text-sm)', textAlign: 'center', marginTop: 'calc(var(--space-2) * -1)' }}>
+        {budgetPeriodCaption(month)}
+      </p>
       <StatCard label="Total des revenus" amount={total} tone="income" icon={<Banknote size={16} />} />
 
       {canWrite && (
@@ -63,11 +66,7 @@ export function IncomesPage() {
         )}
       </Card>
 
-      <IncomeFormSheet key={editing?.id ?? 'new'} open={sheetOpen} onClose={closeSheet} income={editing} defaultDate={monthDefaultDate(month)} />
+      <IncomeFormSheet key={editing?.id ?? 'new'} open={sheetOpen} onClose={closeSheet} income={editing} defaultDate={defaultDateForMonth(month)} />
     </div>
   )
-}
-
-function monthDefaultDate(month: string): string {
-  return month === currentMonthKey() ? new Date().toISOString().slice(0, 10) : `${month}-01`
 }

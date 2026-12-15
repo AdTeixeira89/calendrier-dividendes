@@ -1,7 +1,9 @@
 import { FieldValue, type Firestore, type QueryDocumentSnapshot } from 'firebase-admin/firestore'
 import { evaluateAlerts, withDefaultSettings, type AlertInput, type AlertSettings, type FinancialAlert } from './shared/alerts.js'
 import { computeEnvelope, isTransferType, shiftMonthKey, type PlanHistory } from './shared/envelope.js'
-import { BUDGET_MONTH_START_DAY, budgetMonthKey, expenseFetchBounds, expenseMonthKey } from './shared/budgetMonth.js'
+import { isReimbursement, isRevenue, netExpenseLines } from './shared/indicators.js'
+import { readStartDay } from './period.js'
+import { budgetMonthKey, expenseFetchBounds, expenseMonthKey } from './shared/budgetMonth.js'
 import type { PushPayload } from './shared/push.js'
 
 export interface StoredPushSubscription {
@@ -26,34 +28,35 @@ export function parisCalendar(now: Date): { today: Date; month: string; previous
   return { today, month: key(today), previousMonth: key(prev) }
 }
 
-function monthBounds(month: string): { start: Date; end: Date } {
-  const [year, m] = month.split('-').map(Number)
-  return { start: new Date(Date.UTC(year!, m! - 1, 1)), end: new Date(Date.UTC(year!, m!, 1)) }
-}
-
 /** Dépenses communes seulement : les dépenses personnelles ne se mélangent pas aux suivis du foyer. */
 const commonOnly = (docs: QueryDocumentSnapshot[]) => docs.filter((d) => d.data().scope !== 'personal')
 
-/** Dépenses du mois comptable : courantes du 6 au 5, récurrentes (prêts, abonnements…) dans le mois civil de leur date. */
-const inMonth = (docs: QueryDocumentSnapshot[], month: string) => docs.filter((d) => expenseMonthKey(d.data().date.toDate(), d.data()) === month)
+/** Dépenses du mois comptable (jour de début choisi par le foyer, même règle pour toutes les opérations). */
+const inMonth = (docs: QueryDocumentSnapshot[], month: string, startDay: number) => docs.filter((d) => expenseMonthKey(d.data().date.toDate(), d.data(), startDay) === month)
 
 const cents = (docs: QueryDocumentSnapshot[]) => docs.reduce((sum, d) => sum + (d.data().amountCents as number), 0)
 
-/** Revenus au sens propre : un versement au budget commun est un transfert vers l'enveloppe, pas un revenu. */
-const revenueCents = (docs: QueryDocumentSnapshot[]) => cents(docs.filter((d) => !isTransferType(d.data().type as string | undefined)))
+/** Revenus au sens propre : ni versement au budget commun (transfert), ni remboursement (il annule une dépense). */
+const revenueCents = (docs: QueryDocumentSnapshot[]) => cents(docs.filter((d) => isRevenue({ type: d.data().type as string | undefined })))
+
+/** Dépenses du mois nettes des remboursements (définition partagée avec l'application). */
+function netLines(expenses: QueryDocumentSnapshot[], incomes: QueryDocumentSnapshot[]) {
+  return netExpenseLines(
+    expenses.map((d) => ({ categoryId: d.data().categoryId as string, amountCents: d.data().amountCents as number })),
+    incomes.map((d) => ({ type: d.data().type as string | undefined, amountCents: d.data().amountCents as number, refundCategoryId: (d.data().refundCategoryId as string | undefined) ?? null })),
+  )
+}
 
 /** Budget des dépenses communes du mois : le budget global inscrit, sinon l'enveloppe RÉELLE (versé + report) — jamais le plan. */
-async function envelopeBudgetCents(db: Firestore, householdId: string, month: string, override: number | null | undefined, plan: PlanHistory | undefined): Promise<number> {
+async function envelopeBudgetCents(db: Firestore, householdId: string, month: string, startDay: number, override: number | null | undefined, plan: PlanHistory | undefined): Promise<number> {
   if (override && override > 0) return override
   const ref = db.collection('households').doc(householdId)
   const first = shiftMonthKey(month, -11)
-  const expenseWindow = expenseFetchBounds(first, month)
-  const incomeStart = monthBounds(first).start
-  const incomeEnd = new Date(expenseWindow.end.getTime() + 86_400_000)
+  const window = expenseFetchBounds(first, month, startDay)
   const [household, expenses, incomes] = await Promise.all([
     ref.get(),
-    ref.collection('expenses').where('date', '>=', expenseWindow.start).where('date', '<', expenseWindow.end).get(),
-    ref.collection('incomes').where('date', '>=', incomeStart).where('date', '<', incomeEnd).get(),
+    ref.collection('expenses').where('date', '>=', window.start).where('date', '<', window.end).get(),
+    ref.collection('incomes').where('date', '>=', window.start).where('date', '<', window.end).get(),
   ])
   const memberIds = (household.data()?.memberIds as string[] | undefined) ?? []
   const envelope = computeEnvelope({
@@ -62,8 +65,12 @@ async function envelopeBudgetCents(db: Firestore, householdId: string, month: st
     settings: plan,
     contributions: incomes.docs
       .filter((d) => isTransferType(d.data().type as string | undefined))
-      .map((d) => ({ memberId: (d.data().memberId as string | null) ?? null, amountCents: d.data().amountCents as number, month: budgetMonthKey(d.data().date.toDate()) })),
-    expenses: commonOnly(expenses.docs).map((d) => ({ memberId: (d.data().memberId as string | null) ?? null, amountCents: d.data().amountCents as number, month: expenseMonthKey(d.data().date.toDate(), d.data()) })),
+      .map((d) => ({ memberId: (d.data().memberId as string | null) ?? null, amountCents: d.data().amountCents as number, month: budgetMonthKey(d.data().date.toDate(), startDay) })),
+    expenses: [
+      ...commonOnly(expenses.docs).map((d) => ({ memberId: (d.data().memberId as string | null) ?? null, amountCents: d.data().amountCents as number, month: expenseMonthKey(d.data().date.toDate(), d.data(), startDay) })),
+      // Un remboursement annule une dépense commune : il réduit ce qui est dépensé de l'enveloppe.
+      ...incomes.docs.filter((d) => isReimbursement({ type: d.data().type as string | undefined })).map((d) => ({ memberId: (d.data().memberId as string | null) ?? null, amountCents: -(d.data().amountCents as number), month: budgetMonthKey(d.data().date.toDate(), startDay) })),
+    ],
   })
   return envelope.current.availableCents
 }
@@ -72,39 +79,40 @@ async function envelopeBudgetCents(db: Firestore, householdId: string, month: st
 export async function loadAlertInput(db: Firestore, householdId: string, now: Date): Promise<AlertInput> {
   const paris = parisCalendar(now)
   const { today } = paris
-  // Dépenses : mois budgétaire (du 6 au 5) ; du 1er au 5, c'est encore le mois précédent. Revenus : mois civils.
-  const month = budgetMonthKey(today)
-  const previousMonth = budgetMonthKey(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 2, BUDGET_MONTH_START_DAY))
   const ref = db.collection('households').doc(householdId)
-  const cur = monthBounds(month)
-  const prev = monthBounds(previousMonth)
-  const curWindow = expenseFetchBounds(month, month)
-  const prevWindow = expenseFetchBounds(previousMonth, previousMonth)
+  const startDay = await readStartDay(db, householdId)
+  // Mois comptable (jour de début choisi, 6 par défaut) : dépenses, revenus et versements suivent la même règle.
+  const month = budgetMonthKey(today, startDay)
+  const previousMonth = shiftMonthKey(month, -1)
+  const curWindow = expenseFetchBounds(month, month, startDay)
+  const prevWindow = expenseFetchBounds(previousMonth, previousMonth, startDay)
 
   const [expenses, incomes, prevExpenses, prevIncomes, budgetGlobal, budgetSplit, categories, subscriptions, settings] = await Promise.all([
     ref.collection('expenses').where('date', '>=', curWindow.start).where('date', '<', curWindow.end).get(),
-    ref.collection('incomes').where('date', '>=', cur.start).where('date', '<', cur.end).get(),
+    ref.collection('incomes').where('date', '>=', curWindow.start).where('date', '<', curWindow.end).get(),
     ref.collection('expenses').where('date', '>=', prevWindow.start).where('date', '<', prevWindow.end).get(),
-    ref.collection('incomes').where('date', '>=', prev.start).where('date', '<', prev.end).get(),
+    ref.collection('incomes').where('date', '>=', prevWindow.start).where('date', '<', prevWindow.end).get(),
     ref.collection('settings').doc('budgetGlobal').get(),
     ref.collection('settings').doc('budgetSplit').get(),
     ref.collection('categories').get(),
     ref.collection('subscriptions').get(),
     ref.collection('settings').doc('alerts').get(),
   ])
+  const monthExpenses = commonOnly(inMonth(expenses.docs, month, startDay))
+  const prevMonthExpenses = commonOnly(inMonth(prevExpenses.docs, previousMonth, startDay))
 
   return {
     today,
     month,
-    expenses: commonOnly(inMonth(expenses.docs, month)).map((d) => ({ amountCents: d.data().amountCents as number, categoryId: d.data().categoryId as string })),
+    expenses: netLines(monthExpenses, incomes.docs),
     incomeCents: revenueCents(incomes.docs),
-    budgetCents: await envelopeBudgetCents(db, householdId, month, budgetGlobal.data()?.totalCents as number | null | undefined, budgetSplit.exists ? ({ plans: budgetSplit.data()?.plans ?? {}, history: budgetSplit.data()?.history } as PlanHistory) : undefined),
+    budgetCents: await envelopeBudgetCents(db, householdId, month, startDay, budgetGlobal.data()?.totalCents as number | null | undefined, budgetSplit.exists ? ({ plans: budgetSplit.data()?.plans ?? {}, history: budgetSplit.data()?.history } as PlanHistory) : undefined),
     categoryNames: Object.fromEntries(categories.docs.map((d) => [d.id, d.data().name as string])),
     subscriptions: subscriptions.docs.map((d) => {
       const data = d.data()
       return { id: d.id, name: data.name as string, amountCents: data.amountCents as number, period: data.period === 'yearly' ? ('yearly' as const) : ('monthly' as const), nextDate: data.nextDate?.toDate() ?? null, archived: Boolean(data.archived) }
     }),
-    previousMonth: { month: previousMonth, incomeCents: revenueCents(prevIncomes.docs), expenseCents: cents(commonOnly(inMonth(prevExpenses.docs, previousMonth))) },
+    previousMonth: { month: previousMonth, incomeCents: revenueCents(prevIncomes.docs), expenseCents: Math.max(0, netLines(prevMonthExpenses, prevIncomes.docs).reduce((t, l) => t + l.amountCents, 0)) },
     settings: withDefaultSettings(settings.data() as Partial<AlertSettings> | undefined),
   }
 }

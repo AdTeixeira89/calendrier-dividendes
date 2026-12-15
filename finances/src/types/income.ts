@@ -16,6 +16,8 @@ export interface Income extends BaseEntity {
   note: string | null
   /** Revenu fixe qui a généré cette ligne automatiquement. */
   recurrenceId?: string | null
+  /** Remboursement : catégorie de la dépense qu'il annule (il réduit les dépenses de cette catégorie, il n'est jamais un revenu). */
+  refundCategoryId?: string | null
   /** Renseigné côté appareil seulement (jamais écrit) : revenu personnel, stocké dans l'espace privé de son propriétaire. */
   private?: boolean
 }

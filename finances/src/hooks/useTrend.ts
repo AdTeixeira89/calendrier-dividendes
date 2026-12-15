@@ -1,11 +1,10 @@
-import { Timestamp } from 'firebase/firestore'
 import { watchExpensesRange } from '@/services/expenseService'
 import { watchIncomesRange } from '@/services/incomeService'
 import type { Expense, Income } from '@/types'
-import { expenseBudgetMonth, expenseFetchTimestampRange } from '@/utils/budgetMonth'
-import { lastMonths, monthKey, monthRange, type MonthKey as MonthKeyType } from '@/utils/month'
+import { budgetMonthKey, budgetMonthTimestampRange, expenseBudgetMonth, expenseFetchTimestampRange } from '@/utils/budgetMonth'
+import { lastMonths, type MonthKey as MonthKeyType } from '@/utils/month'
 import { commonExpenses } from '@/utils/spaces'
-import { revenueOnly } from '@/utils/revenue'
+import { reimbursementsOfSpace, revenueOnly } from '@/utils/revenue'
 import { useKeyedSnapshot } from './useKeyedSnapshot'
 
 export interface TrendPoint {
@@ -17,9 +16,9 @@ export interface TrendPoint {
 /** Totaux revenus/dépenses des `count` derniers mois, `month` inclus. */
 export function useTrend(householdId: string, month: MonthKeyType, count = 6): TrendPoint[] | undefined {
   const months = lastMonths(month, count)
-  // Dépenses : mois budgétaires (du 6 au 5) ; revenus : mois civils.
+  // Dépenses et revenus : le même mois comptable.
   const expenseStart = expenseFetchTimestampRange(months[0]!).start
-  const incomeStart = Timestamp.fromDate(monthRange(months[0]!).start)
+  const incomeStart = budgetMonthTimestampRange(months[0]!).start
   const end = expenseFetchTimestampRange(months[months.length - 1]!).end
   const key = `${householdId}:${months[0]}:${months[months.length - 1]}`
 
@@ -29,9 +28,11 @@ export function useTrend(householdId: string, month: MonthKeyType, count = 6): T
   if (expenses === undefined || incomes === undefined) return undefined
 
   const revenues = revenueOnly(incomes)
+  const refunds = reimbursementsOfSpace(incomes, 'shared')
   return months.map((m) => ({
     month: m,
-    incomeCents: revenues.filter((i) => monthKey(i.date.toDate()) === m).reduce((sum, i) => sum + i.amountCents, 0),
-    expenseCents: expenses.filter((e) => expenseBudgetMonth(e) === m).reduce((sum, e) => sum + e.amountCents, 0),
+    incomeCents: revenues.filter((i) => budgetMonthKey(i.date.toDate()) === m).reduce((sum, i) => sum + i.amountCents, 0),
+    // Un remboursement annule une dépense du même mois : jamais un revenu.
+    expenseCents: Math.max(0, expenses.filter((e) => expenseBudgetMonth(e) === m).reduce((sum, e) => sum + e.amountCents, 0) - refunds.filter((r) => budgetMonthKey(r.date.toDate()) === m).reduce((sum, r) => sum + r.amountCents, 0)),
   }))
 }

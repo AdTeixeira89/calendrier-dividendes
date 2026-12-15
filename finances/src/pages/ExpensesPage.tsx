@@ -18,7 +18,7 @@ import { useMonthNav } from '@/hooks/useMonthNav'
 import { useMonthlyExpenses } from '@/hooks/useMonthlyExpenses'
 import type { Expense } from '@/types'
 import { formatCents } from '@/utils/money'
-import { currentBudgetMonthKey, formatBudgetPeriod } from '@/utils/budgetMonth'
+import { budgetPeriodCaption, defaultDateForMonth } from '@/utils/budgetMonth'
 import { previousMonthKey } from '@/utils/month'
 import { businessTotals, withoutBusiness } from '@/utils/business'
 import { extraDuplicates, findDuplicateGroups } from '@/utils/duplicates'
@@ -128,7 +128,7 @@ export function ExpensesPage() {
 
       <MonthNav month={month} onChange={setMonth} kind="budget" />
       <p className="subtle" style={{ fontSize: 'var(--text-sm)', textAlign: 'center', marginTop: 'calc(var(--space-2) * -1)' }}>
-        Dépenses {formatBudgetPeriod(month)} · celles du 1er au 5 comptent pour le mois précédent
+        {budgetPeriodCaption(month)}
       </p>
 
       <SegmentedControl label="Espace" value={space} onChange={setSpace} options={[{ value: COMMON_SPACE, label: 'Communes' }, { value: user.uid, label: `${spaceMember?.displayName ?? members.find((m) => m.uid === user.uid)?.displayName ?? 'Moi'} (privé)` }]} />
@@ -258,7 +258,7 @@ export function ExpensesPage() {
           onClose={closeSheet}
           categories={categories}
           expense={editing}
-          defaultDate={monthDefaultDate(month)}
+          defaultDate={defaultDateForMonth(month)}
           defaultSpace={space}
           initial={scanned}
         />
@@ -274,11 +274,4 @@ export function ExpensesPage() {
       />
     </div>
   )
-}
-
-function monthDefaultDate(month: string): string {
-  if (month !== currentBudgetMonthKey()) return `${month}-06`
-  // Date locale (pas UTC) : autour de minuit, un jour de décalage changerait de mois budgétaire.
-  const now = new Date()
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 }

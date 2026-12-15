@@ -1,3 +1,4 @@
+import { savingsRate } from './indicators.js'
 /**
  * Règles d'alerte financières, partagées entre l'application (carte
  * « Alertes » de l'accueil) et la Cloud Function quotidienne (notifications
@@ -146,7 +147,7 @@ export function evaluateAlerts(input: AlertInput): FinancialAlert[] {
 
   if (settings.savingsRate.enabled && input.previousMonth && input.previousMonth.incomeCents > 0) {
     const { month, incomeCents, expenseCents } = input.previousMonth
-    const rate = ((incomeCents - expenseCents) / incomeCents) * 100
+    const rate = savingsRate(incomeCents, expenseCents) ?? 0
     if (rate < settings.savingsRate.minPercent) {
       const [year, m] = month.split('-').map(Number)
       const label = monthName.format(new Date(year!, m! - 1, 1))

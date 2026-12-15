@@ -1,7 +1,7 @@
 import { Timestamp, orderBy, where } from 'firebase/firestore'
 import type { EntityInput, Income } from '@/types'
 import type { MonthKey } from '@/utils/month'
-import { monthTimestampRange } from '@/utils/month'
+import { budgetMonthTimestampRange } from '@/utils/budgetMonth'
 import { createItem, createPrivateItem, deleteItem, deletePrivateItem, moveItem, updateItem, updatePrivateItem } from './repository'
 import { watchSharedAndPrivate } from './privateSpace'
 import { isImportedId, rememberDeletedImport } from './importTombstoneService'
@@ -66,6 +66,7 @@ export function watchMonthlyIncomes(
   onChange: (incomes: Income[]) => void,
   onError: (error: Error) => void,
 ): () => void {
-  const { start, end } = monthTimestampRange(month)
+  // Revenus et versements suivent le même mois comptable que les dépenses.
+  const { start, end } = budgetMonthTimestampRange(month)
   return watchIncomesRange(householdId, start, end, onChange, onError)
 }

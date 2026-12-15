@@ -22,6 +22,13 @@ export interface Debt extends BaseEntity {
   archived: boolean
   /** Mois (AAAA-MM) dont la mensualité a été supprimée à la main des dépenses : elle ne revient pas. */
   skippedMonths?: string[]
+  /** Historique du capital restant dû (valeur à chaque mise à jour) : le passé du patrimoine n'est jamais réécrit avec la valeur d'aujourd'hui. */
+  outstandingHistory?: DebtValuation[]
+}
+
+export interface DebtValuation {
+  valueCents: Cents
+  date: Timestamp
 }
 
 export const DEBT_TYPE_LABELS: Record<DebtType, string> = {

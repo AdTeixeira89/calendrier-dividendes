@@ -39,6 +39,12 @@ export function planAt(settings: PlanHistory | undefined, month: MonthKey): Plan
  */
 export function withPlanFrom(settings: PlanHistory, effectiveMonth: MonthKey, plans: PlansByMember, currentMonth: MonthKey): Required<PlanHistory> {
   if (effectiveMonth < currentMonth) throw new Error('Un mois clos ne peut pas être modifié : le plan ne change que pour le mois en cours et les suivants.')
+  // Un plan négatif ou fractionnaire n'a pas de sens (et fausserait le reste à verser) : refusé à l'écriture.
+  for (const [uid, plan] of Object.entries(plans)) {
+    for (const value of [plan.commonCents, plan.savingsCents, plan.investCents]) {
+      if (value !== undefined && (!Number.isInteger(value) || value < 0)) throw new Error(`Montant de plan invalide pour ${uid} : un plan est un nombre entier de centimes, jamais négatif.`)
+    }
+  }
   const history = { ...(settings.history && Object.keys(settings.history).length > 0 ? settings.history : { [LEGACY_KEY]: settings.plans }) }
   history[effectiveMonth] = plans
   // Un plan saisi pour un mois déjà programmé le remplace ; les mois programmés plus tard sont conservés.
@@ -147,7 +153,8 @@ export function computeEnvelope(input: EnvelopeInput): { current: EnvelopeMonth;
     const unattributedPaidCents = sum(input.contributions.filter((c) => c.month === m && (c.memberId === null || !memberIds.includes(c.memberId))).map((c) => c.amountCents))
     const paidCents = sum(Object.values(paidByMember)) + unattributedPaidCents
     const monthExpenses = input.expenses.filter((e) => e.month === m)
-    const spentCents = sum(monthExpenses.map((e) => e.amountCents))
+    // Les dépenses nettes des remboursements (montants négatifs) ; jamais en dessous de zéro.
+    const spentCents = Math.max(0, sum(monthExpenses.map((e) => e.amountCents)))
     const availableCents = carry + paidCents
     const balanceCents = availableCents - spentCents
     const overrunCents = Math.max(0, spentCents - availableCents)

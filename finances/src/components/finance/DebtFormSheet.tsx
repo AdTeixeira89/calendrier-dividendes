@@ -59,7 +59,7 @@ export function DebtFormSheet({ open, onClose, debt }: DebtFormSheetProps) {
       archived: false,
     }
     try {
-      if (debt) await updateDebt(household.id, debt.id, data, user)
+      if (debt) await updateDebt(household.id, debt, data, user)
       else await createDebt(household.id, data, user)
       onClose()
     } catch (err) {

@@ -72,6 +72,29 @@ describe('enveloppe : réel contre plan', () => {
   })
 })
 
+describe('cohérence des chiffres de l’enveloppe', () => {
+  it('un ancien membre (encore dans le plan) ne gonfle ni le plan ni le reste à verser', () => {
+    const settings: PlanHistory = { plans: { [A]: { commonCents: 150000 }, [B]: { commonCents: 150000 }, parti: { commonCents: 150000 } } }
+    const { current } = computeEnvelope({ month: '2026-11', memberIds: [A, B], settings, contributions: [pay(A, '2026-11'), pay(B, '2026-11')], expenses: [] })
+    expect(current.plannedCents).toBe(300000)
+    expect(current.remainingToPayCents).toBe(0)
+    expect(Object.keys(current.plannedByMember)).toEqual([A, B])
+  })
+
+  it('un remboursement (dépense négative) réduit ce qui est dépensé, sans jamais passer sous zéro', () => {
+    const { current } = computeEnvelope({ month: '2026-11', memberIds: [A, B], settings: plan1500, contributions: [pay(A, '2026-11'), pay(B, '2026-11')], expenses: [spend('2026-11', 50000), spend('2026-11', -20000, null)] })
+    expect(current.spentCents).toBe(30000)
+    const over = computeEnvelope({ month: '2026-11', memberIds: [A, B], settings: plan1500, contributions: [pay(A, '2026-11')], expenses: [spend('2026-11', -9000, null)] })
+    expect(over.current.spentCents).toBe(0)
+  })
+
+  it('refuse un plan négatif ou fractionnaire', () => {
+    expect(() => withPlanFrom(plan1500, '2026-12', { [A]: { commonCents: -100 } }, '2026-12')).toThrow(/invalide/)
+    expect(() => withPlanFrom(plan1500, '2026-12', { [A]: { savingsCents: 10.5 } }, '2026-12')).toThrow(/invalide/)
+    expect(() => withPlanFrom(plan1500, '2026-12', { [A]: { commonCents: 0, investCents: 5000 } }, '2026-12')).not.toThrow()
+  })
+})
+
 describe('plan historisé par mois', () => {
   const closedHistory: PlanHistory = { plans: plan1500.plans }
 

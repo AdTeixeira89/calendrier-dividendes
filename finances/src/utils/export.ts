@@ -2,6 +2,7 @@ import type { Category, Cents, Debt, Expense, Income, SavingsGoal, Subscription 
 import { INCOME_TYPE_LABELS } from '@/types/income'
 import { PAYMENT_METHOD_LABELS } from '@/types/expense'
 import { formatCents } from './money'
+import { netExpenseCents, revenueCents, savingsRate as sharedSavingsRate } from '@shared/indicators'
 import { totalsByCategory } from './monthlyStats'
 
 const SCOPE_LABELS: Record<'personal' | 'shared', string> = { personal: 'Personnel', shared: 'Foyer' }
@@ -65,10 +66,11 @@ function sumCents(values: Cents[]): Cents {
  * demander une analyse — sans dépendre d'une clé API payante.
  */
 export function buildFinancialSummaryText({ periodLabel, expenses, incomes, categories, debts, savingsGoals, subscriptions }: FinancialSummaryInput): string {
-  const totalIncome = sumCents(incomes.map((i) => i.amountCents))
-  const totalExpenses = sumCents(expenses.map((e) => e.amountCents))
+  // Mêmes définitions que tous les écrans : revenus hors transferts et remboursements ; dépenses nettes des remboursements.
+  const totalIncome = revenueCents(incomes)
+  const totalExpenses = netExpenseCents(expenses, incomes.filter((i) => i.scope === 'shared'))
   const savings = totalIncome - totalExpenses
-  const savingsRate = totalIncome > 0 ? Math.round((savings / totalIncome) * 1000) / 10 : null
+  const savingsRate = sharedSavingsRate(totalIncome, totalExpenses)
 
   const lines: string[] = []
   lines.push(`Bilan financier du foyer — ${periodLabel}`)

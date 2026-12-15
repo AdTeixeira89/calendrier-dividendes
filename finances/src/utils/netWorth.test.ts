@@ -1,7 +1,7 @@
 import { Timestamp } from 'firebase/firestore'
 import { describe, expect, it } from 'vitest'
 import type { Asset, Debt } from '@/types'
-import { assetValueAt, netWorthCents, netWorthTrend, totalAssetsCents, totalDebtsOutstandingCents, totalsByAssetType } from './netWorth'
+import { assetValueAt, debtValueAt, netWorthCents, netWorthTrend, totalAssetsCents, totalDebtsOutstandingCents, totalsByAssetType } from './netWorth'
 
 function asset(overrides: Partial<Asset> = {}): Asset {
   return {
@@ -65,24 +65,43 @@ describe('assetValueAt', () => {
   })
 })
 
-describe('netWorthTrend', () => {
-  it("reconstitue l'évolution mois par mois à partir de l'historique des actifs", () => {
-    const a = asset({
-      valueCents: 5000,
-      valuedAt: Timestamp.fromDate(new Date('2026-09-15')),
-      history: [{ valueCents: 3000, date: Timestamp.fromDate(new Date('2026-07-01')) }],
+describe('netWorthTrend : le passé n’est jamais réécrit', () => {
+  const at = (iso: string) => Timestamp.fromDate(new Date(iso))
+
+  it("reconstitue l'évolution mois par mois à partir de l'historique des actifs ET des dettes", () => {
+    const a = asset({ valueCents: 5000, valuedAt: at('2026-09-15'), history: [{ valueCents: 3000, date: at('2026-07-01') }] })
+    const d = debt({
+      outstandingCents: 800,
+      updatedAt: at('2026-09-10'),
+      outstandingHistory: [
+        { valueCents: 1200, date: at('2026-07-01') },
+        { valueCents: 1000, date: at('2026-08-05') },
+        { valueCents: 800, date: at('2026-09-10') },
+      ],
     })
-    const trend = netWorthTrend([a], [debt({ outstandingCents: 1000 })], ['2026-07', '2026-08', '2026-09'])
-    expect(trend).toEqual([
-      { month: '2026-07', netWorthCents: 2000 },
-      { month: '2026-08', netWorthCents: 2000 },
-      { month: '2026-09', netWorthCents: 4000 },
+    expect(netWorthTrend([a], [d], ['2026-07', '2026-08', '2026-09'])).toEqual([
+      { month: '2026-07', netWorthCents: 3000 - 1200 },
+      { month: '2026-08', netWorthCents: 3000 - 1000 },
+      { month: '2026-09', netWorthCents: 5000 - 800 },
     ])
   })
 
+  it('la valeur d’aujourd’hui d’une dette ne remonte pas dans le passé : mois sans valeur connue, omis', () => {
+    const a = asset({ valueCents: 5000, valuedAt: at('2026-09-15'), history: [{ valueCents: 3000, date: at('2026-07-01') }] })
+    const d = debt({ outstandingCents: 800, updatedAt: at('2026-09-10'), outstandingHistory: undefined })
+    expect(netWorthTrend([a], [d], ['2026-07', '2026-08', '2026-09'])).toEqual([{ month: '2026-09', netWorthCents: 5000 - 800 }])
+  })
+
   it('omet les mois antérieurs à la première valorisation au lieu de montrer « dettes seules »', () => {
-    const a = asset({ valueCents: 5000, valuedAt: Timestamp.fromDate(new Date('2026-09-15')), history: [] })
-    const trend = netWorthTrend([a], [debt({ outstandingCents: 1000 })], ['2026-07', '2026-08', '2026-09'])
-    expect(trend).toEqual([{ month: '2026-09', netWorthCents: 4000 }])
+    const a = asset({ valueCents: 5000, valuedAt: at('2026-09-15'), history: [] })
+    const d = debt({ outstandingCents: 1000, updatedAt: at('2026-01-01') })
+    expect(netWorthTrend([a], [d], ['2026-07', '2026-08', '2026-09'])).toEqual([{ month: '2026-09', netWorthCents: 4000 }])
+  })
+
+  it('valeur d’une dette à une date', () => {
+    const d = debt({ outstandingHistory: [{ valueCents: 1000, date: at('2026-01-01') }, { valueCents: 900, date: at('2026-03-01') }] })
+    expect(debtValueAt(d, new Date('2025-12-31'))).toBeNull()
+    expect(debtValueAt(d, new Date('2026-02-01'))).toBe(1000)
+    expect(debtValueAt(d, new Date('2026-04-01'))).toBe(900)
   })
 })

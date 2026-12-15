@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { computeEnvelope, expectedFixedCharges, forecastRemainingCents, shiftMonthKey, type EnvelopeMonth, type ExpectedCharge } from '@shared/envelope'
 import { budgetMonthKey, expenseBudgetMonth } from '@/utils/budgetMonth'
-import { contributionsOnly } from '@/utils/revenue'
+import { contributionsOnly, reimbursementsOfSpace } from '@/utils/revenue'
 import { commonExpenses } from '@/utils/spaces'
 import type { BudgetSplitSettings } from '@/utils/budgetSplit'
 import type { MonthKey } from '@/utils/month'
@@ -41,8 +41,8 @@ export function useEnvelope(month: MonthKey): EnvelopeView | undefined {
   const subscriptions = useSubscriptions(household.id)
   const first = shiftMonthKey(month, -(ENVELOPE_MONTHS_BACK - 1))
   const expenses = useExpensesRange(household.id, first, month, 'budget')
-  // Les versements sont rattachés au mois budgétaire de leur date : on lit un mois civil de plus à la fin (jusqu'au 5).
-  const incomes = useIncomesRange(household.id, first, shiftMonthKey(month, 1))
+  // Versements et dépenses : le même mois comptable.
+  const incomes = useIncomesRange(household.id, first, month)
 
   return useMemo(() => {
     if (!settings || override === undefined || !debts || !subscriptions || !expenses || !incomes) return undefined
@@ -53,7 +53,11 @@ export function useEnvelope(month: MonthKey): EnvelopeView | undefined {
       memberIds: members.map((m) => m.uid),
       settings,
       contributions,
-      expenses: shared.map((e) => ({ memberId: e.memberId, amountCents: e.amountCents, month: expenseBudgetMonth(e) })),
+      expenses: [
+        ...shared.map((e) => ({ memberId: e.memberId, amountCents: e.amountCents, month: expenseBudgetMonth(e) })),
+        // Un remboursement commun annule une dépense commune : il réduit ce qui est dépensé dans l'enveloppe.
+        ...reimbursementsOfSpace(incomes, 'shared').map((i) => ({ memberId: i.memberId, amountCents: -i.amountCents, month: budgetMonthKey(i.date.toDate()) })),
+      ],
       maxMonthsBack: ENVELOPE_MONTHS_BACK,
     })
     const monthExpenses = shared.filter((e) => expenseBudgetMonth(e) === month)

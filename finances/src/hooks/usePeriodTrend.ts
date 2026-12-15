@@ -19,7 +19,7 @@ import { useKeyedSnapshot } from './useKeyedSnapshot'
  */
 export function usePeriodTrend(householdId: string, month: MonthKey, period: TrendPeriod, view: HomeView = 'common'): PeriodPoint[] | undefined {
   const user = useCurrentUser()
-  // Dépenses : mois comptables (du 6 au 5 pour les courantes, mois civil pour les récurrentes) ; revenus : mois civils.
+  // Dépenses et revenus : mêmes mois comptables (jour de début réglable).
   const first = periodFirstMonth(period, month)
   const expenseStart = first ? expenseFetchTimestampRange(first, month).start : Timestamp.fromDate(periodStart(period, month))
   const incomeStart = Timestamp.fromDate(periodStart(period, month))
@@ -32,7 +32,7 @@ export function usePeriodTrend(householdId: string, month: MonthKey, period: Tre
   return useMemo(() => {
     if (expenses === undefined || incomes === undefined) return undefined
     return view === 'personal'
-      ? buildPeriodPoints(period, month, withoutBusiness(inSpace(expenses, user.uid)), incomes.filter((i) => i.memberId === user.uid))
+      ? buildPeriodPoints(period, month, withoutBusiness(inSpace(expenses, user.uid)), incomes.filter((i) => i.memberId === user.uid), 'personal')
       : buildPeriodPoints(period, month, commonExpenses(expenses), incomes)
   }, [expenses, incomes, view, period, month, user.uid])
 }

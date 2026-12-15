@@ -39,6 +39,18 @@ Règles impératives :
 - "suggestions" peut contenir des conseils qualitatifs, jamais de nouveaux chiffres.
 - Si le contexte ne permet pas de répondre, dis-le dans "suggestions" et laisse les autres tableaux vides.`
 
+/** Nombres écrits dans un texte (« 1 234,50 € », « 15 % », « 3 opérations »), normalisés : 1234.5, 15, 3. */
+export function extractNumbers(text: string): number[] {
+  const tokens = text.match(/\d+(?:[\s\u00a0\u202f]\d{3})*(?:[.,]\d+)?/g) ?? []
+  return tokens.map((t) => Number(t.replace(/[\s\u00a0\u202f]/g, '').replace(',', '.'))).filter((n) => Number.isFinite(n))
+}
+
+const sameNumber = (a: number, b: number) => Math.abs(a - b) < 0.005
+const knownIn = (numbers: number[], text: string) => {
+  const known = extractNumbers(text)
+  return numbers.every((n) => known.some((k) => sameNumber(k, n)))
+}
+
 export function validateStructuredAnswer(answer: unknown, facts: HouseholdFacts): StructuredAnswer {
   const validKeys = new Set(facts.items.map((f) => f.key))
   if (typeof answer !== 'object' || answer === null) throw new InvalidAIResponseError('Réponse IA non structurée')
@@ -57,6 +69,14 @@ export function validateStructuredAnswer(answer: unknown, facts: HouseholdFacts)
       if (!validKeys.has(source)) {
         throw new InvalidAIResponseError(`Source inconnue "${source}" dans "${field}" : donnée non vérifiable, rejetée.`)
       }
+      // Chaque montant affiché est vérifié contre sa source : une donnée reprend exactement les chiffres du fait cité ;
+      // un calcul ou une estimation ne peut s'appuyer que sur des chiffres présents dans le contexte.
+      const numbers = extractNumbers(value)
+      const cited = facts.items.find((f) => f.key === source)!
+      const allFacts = facts.items.map((f) => f.value).join(' ')
+      if (!knownIn(numbers, field === 'data' ? cited.value : allFacts)) {
+        throw new InvalidAIResponseError(`Montant non vérifiable dans "${field}" (source "${source}") : rejeté.`)
+      }
       return { label, value, source }
     })
   }
@@ -64,6 +84,12 @@ export function validateStructuredAnswer(answer: unknown, facts: HouseholdFacts)
   const suggestions = a.suggestions
   if (!Array.isArray(suggestions) || suggestions.some((s) => typeof s !== 'string')) {
     throw new InvalidAIResponseError('Champ "suggestions" manquant ou invalide')
+  }
+
+  // Un conseil qualitatif ne contient aucun chiffre qui ne vienne du contexte.
+  const allFactsText = facts.items.map((f) => f.value).join(' ')
+  for (const suggestion of suggestions as string[]) {
+    if (!knownIn(extractNumbers(suggestion), allFactsText)) throw new InvalidAIResponseError('Chiffre inventé dans un conseil : réponse rejetée.')
   }
 
   return {

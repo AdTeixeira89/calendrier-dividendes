@@ -21,8 +21,8 @@ import { savingsTotal } from '@/utils/savingsView'
 import { withoutBusiness } from '@/utils/business'
 import { commonExpenses, inSpace } from '@/utils/spaces'
 import { greeting } from '@/utils/dates'
-import { currentBudgetMonthKey } from '@/utils/budgetMonth'
-import { currentMonthKey, formatMonthKey, previousMonthKey } from '@/utils/month'
+import { budgetPeriodCaption, currentBudgetMonthKey } from '@/utils/budgetMonth'
+import { formatMonthKey, previousMonthKey } from '@/utils/month'
 import { formatCents, percentChange } from '@/utils/money'
 import { summarizeMonth } from '@/utils/monthlyStats'
 import { TREND_PERIODS, type TrendPeriod } from '@/utils/trendPeriod'
@@ -32,11 +32,9 @@ export function HomePage() {
   const { profile } = useAuth()
   const user = useCurrentUser()
   const { household, members } = useHousehold()
-  const month = currentMonthKey()
   // Dépenses : mois budgétaire (du 6 au 5) ; du 1er au 5, on est encore dans le mois précédent.
   const expenseMonth = currentBudgetMonthKey()
   const prevExpenseMonth = previousMonthKey(expenseMonth)
-  const prevMonth = previousMonthKey(month)
 
   const { prefs, setPref } = useHomePrefs(household.id)
   const allExpenses = useMonthlyExpenses(household.id, expenseMonth)
@@ -44,8 +42,9 @@ export function HomePage() {
   // « Dépenses » suit la préférence du titulaire : communes (par défaut) ou ses dépenses personnelles.
   const expenses = allExpenses && (prefs.expenses === 'personal' ? withoutBusiness(inSpace(allExpenses, user.uid)) : commonExpenses(allExpenses))
   const prevExpenses = allPrevExpenses && (prefs.expenses === 'personal' ? withoutBusiness(inSpace(allPrevExpenses, user.uid)) : commonExpenses(allPrevExpenses))
-  const incomes = useMonthlyIncomes(household.id, month)
-  const prevIncomes = useMonthlyIncomes(household.id, prevMonth)
+  // Revenus rattachés au même mois comptable que les dépenses (une seule règle de mois pour tout l'écran).
+  const incomes = useMonthlyIncomes(household.id, expenseMonth)
+  const prevIncomes = useMonthlyIncomes(household.id, prevExpenseMonth)
   const savingsGoals = useSavingsGoals(household.id)
   const commonBudget = useCommonBudget(expenseMonth)
   const toClassify = usePendingExpenses(household.id)
@@ -57,8 +56,8 @@ export function HomePage() {
 
   // Les mensualités de prêts sont des dépenses communes inscrites à leur date : rien à ajouter ici.
   const trend = usePeriodTrend(household.id, expenseMonth, period, prefs.expenses)
-  const summary = expenses && incomes ? summarizeMonth(expenses, incomes) : null
-  const prevSummary = prevExpenses && prevIncomes ? summarizeMonth(prevExpenses, prevIncomes) : null
+  const summary = expenses && incomes ? summarizeMonth(expenses, incomes, prefs.expenses === 'personal' ? 'personal' : 'shared') : null
+  const prevSummary = prevExpenses && prevIncomes ? summarizeMonth(prevExpenses, prevIncomes, prefs.expenses === 'personal' ? 'personal' : 'shared') : null
 
   const steps = [
     { done: true, label: 'Créer votre foyer', to: '/foyer' },
@@ -71,7 +70,11 @@ export function HomePage() {
 
   return (
     <div className="stack animate-in">
-      <PageHeader title={`${greeting()}${profile ? `, ${profile.displayName}` : ''}`} subtitle={`${household.name} · situation de ${formatMonthKey(month)}`} />
+      <PageHeader title={`${greeting()}${profile ? `, ${profile.displayName}` : ''}`} subtitle={`${household.name} · situation de ${formatMonthKey(expenseMonth)}`} />
+
+      <p className="subtle" style={{ fontSize: 'var(--text-sm)', marginTop: 'calc(var(--space-2) * -1)' }}>
+        {budgetPeriodCaption(expenseMonth)}
+      </p>
 
       {toClassify && toClassify.length > 0 && (
         <Link to="/a-classer" style={{ textDecoration: 'none' }}>

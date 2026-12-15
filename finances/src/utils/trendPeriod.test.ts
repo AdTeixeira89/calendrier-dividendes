@@ -24,16 +24,14 @@ describe('trendPeriod', () => {
   it('range les dépenses du 1er au 5 dans le mois précédent (le 5 octobre compte pour septembre)', () => {
     const points = buildPeriodPoints('3m', '2026-10', [exp(at(2026, 10, 5), 700), exp(at(2026, 10, 6), 300), exp(at(2026, 9, 6), 100)], [inc(at(2026, 10, 5), 2000)])
     expect(points.map((p) => p.expenseCents)).toEqual([0, 800, 300]) // août, septembre (5 oct + 6 sept), octobre (6 oct)
-    expect(points.map((p) => p.incomeCents)).toEqual([0, 0, 2000]) // les revenus restent par mois civil
+    expect(points.map((p) => p.incomeCents)).toEqual([0, 2000, 0]) // même règle pour les revenus : le 5 octobre = septembre
   })
 
-  it('compte une dépense récurrente ou une mensualité de prêt dans le mois de sa date (le 5 octobre = octobre)', () => {
+  it('applique la même règle de mois à une mensualité de prêt (le 5 octobre = septembre)', () => {
     const loan = { ...exp(at(2026, 10, 5), 95000), kind: 'recurring', recurrenceId: 'pret' } as Expense
     const oneOff = exp(at(2026, 10, 5), 700)
     const points = buildPeriodPoints('3m', '2026-10', [loan, oneOff], [])
-    expect(points.map((p) => p.expenseCents)).toEqual([0, 700, 95000]) // courante → septembre ; prêt → octobre
-    const week = buildPeriodPoints('1m', '2026-10', [loan, oneOff], [])
-    expect(week.map((p) => p.expenseCents)).toEqual([95000, 0, 0, 0]) // la mensualité du 5 est rangée dans la 1re semaine d'octobre
+    expect(points.map((p) => p.expenseCents)).toEqual([0, 95700, 0])
   })
 
   it('ne rajoute rien aux dépenses saisies (les mensualités de prêts sont de vraies dépenses, à leur date)', () => {

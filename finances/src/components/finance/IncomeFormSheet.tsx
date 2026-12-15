@@ -3,6 +3,7 @@ import { Trash2 } from 'lucide-react'
 import { Button, ConfirmButton, Notice, Select, Sheet, TextArea, TextField } from '@/components/ui'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { useCurrentUser } from '@/hooks/useAuth'
+import { useCategories } from '@/hooks/useCategories'
 import { useHousehold } from '@/hooks/useHousehold'
 import { fromTimestamp, toTimestamp } from '@/services/expenseService'
 import { createIncome, deleteIncome, updateIncome } from '@/services/incomeService'
@@ -34,6 +35,8 @@ export function IncomeFormSheet({ open, onClose, income, defaultDate }: IncomeFo
   const scope: Scope = type === 'contribution' ? 'shared' : chosenScope
   const [frequency, setFrequency] = useState<IncomeFrequency>(income?.frequency ?? 'monthly')
   const [note, setNote] = useState(income?.note ?? '')
+  const [refundCategoryId, setRefundCategoryId] = useState(income?.refundCategoryId ?? '')
+  const expenseCategories = useCategories(household.id, 'expense')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -52,6 +55,8 @@ export function IncomeFormSheet({ open, onClose, income, defaultDate }: IncomeFo
       scope,
       frequency,
       note: note.trim() || null,
+      // Un remboursement annule une dépense : sa catégorie permet de la retirer au bon endroit (jamais devinée).
+      refundCategoryId: type === 'reimbursement' ? refundCategoryId || null : null,
     }
     try {
       const isPrivate = scope === 'personal'
@@ -103,11 +108,21 @@ export function IncomeFormSheet({ open, onClose, income, defaultDate }: IncomeFo
             </Select>
           )}
         </div>
+        {type === 'reimbursement' && (
+          <Select label="Dépense remboursée (catégorie)" value={refundCategoryId} onChange={(e) => setRefundCategoryId(e.target.value)}>
+            <option value="">Je ne sais pas</option>
+            {(expenseCategories ?? []).map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </Select>
+        )}
         <TextField label="Libellé (facultatif)" placeholder="Ex. Employeur, locataire…" maxLength={120} value={label} onChange={(e) => setLabel(e.target.value)} />
         <SegmentedControl label="Fréquence" value={frequency} onChange={setFrequency} options={FREQUENCIES.map((f) => ({ value: f, label: INCOME_FREQUENCY_LABELS[f] }))} />
         {type !== 'contribution' && <SegmentedControl label="Portée" value={scope} onChange={setScope} options={[{ value: 'personal', label: 'Privé (vous seul)' }, { value: 'shared', label: 'Partagé avec le foyer' }]} />}
         <p className="subtle" style={{ fontSize: 'var(--text-sm)' }}>
-          {type === 'contribution' ? 'Un versement au budget commun est un transfert vers l’enveloppe du foyer : il est partagé et ne compte pas dans vos revenus.' : scope === 'personal' ? 'Ce revenu reste privé : seul vous le voyez.' : 'Tous les membres du foyer verront ce revenu.'}
+          {type === 'reimbursement' ? 'Un remboursement n’est pas un revenu : il vient en déduction des dépenses de la catégorie choisie. Choisissez « Partagé » si la dépense remboursée est une dépense commune du foyer ; « Privé » pour une dépense personnelle.' : type === 'contribution' ? 'Un versement au budget commun est un transfert vers l’enveloppe du foyer : il est partagé et ne compte pas dans vos revenus.' : scope === 'personal' ? 'Ce revenu reste privé : seul vous le voyez.' : 'Tous les membres du foyer verront ce revenu.'}
         </p>
         <TextArea label="Commentaire (facultatif)" maxLength={280} value={note} onChange={(e) => setNote(e.target.value)} />
         <Button type="submit" size="lg" block loading={loading}>

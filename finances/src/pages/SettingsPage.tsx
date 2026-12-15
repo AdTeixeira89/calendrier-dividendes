@@ -3,6 +3,7 @@ import { LogOut, Monitor, Moon, Sun } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { DeleteAccountCard } from '@/components/settings/DeleteAccountCard'
 import { AlertSettingsCard } from '@/components/settings/AlertSettingsCard'
+import { MonthStartCard } from '@/components/settings/MonthStartCard'
 import { PrivacyCard } from '@/components/settings/PrivacyCard'
 import { PushNotificationsCard } from '@/components/settings/PushNotificationsCard'
 import { Button, Card, Notice, TextField } from '@/components/ui'
@@ -61,6 +62,8 @@ export function SettingsPage() {
           ))}
         </div>
       </Card>
+
+      <MonthStartCard />
 
       {alertSettings && <AlertSettingsCard key={household.id} initial={alertSettings} />}
 

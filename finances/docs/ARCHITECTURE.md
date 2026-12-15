@@ -402,3 +402,21 @@ Le suivi se fait par import mensuel de relevé : le menu « Dépenses récurrent
 - **Suppression mémorisée** : supprimer une opération importée enregistre son identifiant (`settings/importTombstones` pour le commun, `privateSettings/importTombstones` pour le privé) : elle ne ressuscite pas au réimport.
 - **Contrôle de cohérence** (`checkStatementBalances`) : somme des opérations comparée aux soldes d'ouverture / clôture, ou au solde courant ligne à ligne ; un écart est signalé avant l'import et doit être reconnu pour importer.
 - **Aucune dépense sans opération bancaire** : les créateurs automatiques (abonnements, reprises, mensualités de prêts, revenus fixes) sont **supprimés du code**. Les mensualités de prêts et les anciens abonnements mensuels sont des **charges attendues** rapprochées des dépenses du mois (enveloppe). Une ancienne dépense automatique qui double un prélèvement importé (même montant, libellé proche, jusqu'à 40 jours d'écart) est proposée au remplacement (décochable).
+
+## 6 unvicies. Calculs cohérents et graphiques de suivi
+
+**Une définition par indicateur** (`functions/src/shared/indicators.ts`, partagée par l'app, les alertes, le rapport et l'IA) :
+- *revenu* = ni versement au budget commun (transfert), ni remboursement ;
+- *remboursement* = annule une dépense (dans la catégorie `refundCategoryId` quand on la connaît, sinon rendu à part, jamais réparti au hasard) ; jamais un revenu ;
+- *dépenses nettes* = dépenses − remboursements du même espace (commun / personnel), jamais négatives ;
+- *taux d'épargne* = (revenus − dépenses nettes) ÷ revenus, arrondi à 0,1 % : `savingsRate`, utilisé par l'accueil, l'analyse, l'export, les alertes et le contexte IA. « Épargne prévue » (plan) est un autre chiffre, nommé autrement.
+
+**Mois comptable réglable** : `settings/monthStart { day: 1..28 }` (6 par défaut). `budgetMonthKey/budgetMonthBounds/expenseMonthKey` (`shared/budgetMonth.ts`) appliquent la MÊME règle aux dépenses, revenus, versements, graphiques, alertes et rapport mensuel (plus d'exception pour les récurrentes). L'app lit le jour avant d'afficher (`AppShell` + `useMonthStart`) et chaque écran mensuel affiche la période (`budgetPeriodCaption`). Le rapport mensuel IA tourne chaque jour à 6 h et ne génère que le jour de début du mois, pour le mois **clos** (`closedBudgetMonth`).
+
+**IA** : contexte = agrégats du mois comptable ; nom des crédits et objectifs envoyé seulement si `settings/ai.shareNames` (désactivé par défaut) ; quota 20 questions/jour/personne (`users/{uid}/aiUsage/{jour}`) ; chaque montant affiché est vérifié contre le fait cité (`aiProvider.extractNumbers`) et les nombres inventés rejetés.
+
+**Plans** : un plan négatif ou fractionnaire est refusé (`withPlanFrom`) ; un ancien membre n'entre ni dans le plan, ni dans le reste à verser, ni dans les alertes ; les remboursements communs réduisent la dépense de l'enveloppe.
+
+**Patrimoine historisé** : `Debt.outstandingHistory` (capital restant dû daté, ajouté à chaque modification) ; `netWorthTrend` lit la valeur de chaque mois sans réécrire le passé (mois omis si une dette active n'a pas de valeur connue).
+
+**Graphiques** (`utils/analytics.ts`, testé ; `hooks/useAnalytics`, `components/finance/AnalyticsCards`) : dépenses nettes sur 12 mois contre le budget commun (global inscrit, sinon versements prévus du mois via le plan historisé) ; catégories en barres avec variation contre la moyenne des 3 mois précédents (mois avant la première dépense ignorés) ; fixes / variables (règle affichée : récurrent ou catégorie de charge) ; postes en hausse classés en euros ; postes suivis séparément (Foncier, Prêts immobiliers, Assurances, Voiture, Courses, École — même sous « Logement »). Chaque graphique est expliqué en français.

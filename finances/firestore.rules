@@ -188,7 +188,7 @@ service cloud.firestore {
     }
 
     function incomeShape(hid, owner, d) {
-      return d.keys().hasOnly(baseKeys().concat(['amountCents', 'date', 'type', 'label', 'memberId', 'scope', 'frequency', 'note', 'recurrenceId']))
+      return d.keys().hasOnly(baseKeys().concat(['amountCents', 'date', 'type', 'label', 'memberId', 'scope', 'frequency', 'note', 'recurrenceId', 'refundCategoryId']))
         && d.keys().hasAll(['amountCents', 'date', 'type', 'scope', 'frequency'])
         && reqInt(d, 'amountCents', 1, 100000000000)
         && reqTimestamp(d, 'date')
@@ -197,6 +197,8 @@ service cloud.firestore {
         && optText(d, 'label', 120)
         && optText(d, 'note', 280)
         && optText(d, 'recurrenceId', 128)
+        // Catégorie de la dépense qu'un remboursement annule.
+        && optText(d, 'refundCategoryId', 128)
         && (owner == null
           ? d.scope == 'shared' && optMember(hid, d)
           : d.scope == 'personal' && d.memberId == owner);
@@ -242,7 +244,7 @@ service cloud.firestore {
     }
 
     function debtShape(d) {
-      return d.keys().hasOnly(baseKeys().concat(['type', 'name', 'lender', 'contractNumber', 'principalCents', 'outstandingCents', 'annualRate', 'startDate', 'termMonths', 'monthlyPaymentCents', 'insuranceCents', 'feesCents', 'archived', 'skippedMonths']))
+      return d.keys().hasOnly(baseKeys().concat(['type', 'name', 'lender', 'contractNumber', 'principalCents', 'outstandingCents', 'annualRate', 'startDate', 'termMonths', 'monthlyPaymentCents', 'insuranceCents', 'feesCents', 'archived', 'skippedMonths', 'outstandingHistory']))
         && d.keys().hasAll(['type', 'name', 'principalCents', 'outstandingCents', 'startDate', 'monthlyPaymentCents', 'insuranceCents', 'feesCents', 'archived'])
         && reqIn(d, 'type', ['mortgage', 'works', 'consumer', 'car', 'personal', 'other'])
         && reqText(d, 'name', 80)
@@ -257,7 +259,8 @@ service cloud.firestore {
         && reqInt(d, 'insuranceCents', 0, 100000000000)
         && reqInt(d, 'feesCents', 0, 100000000000)
         && reqBool(d, 'archived')
-        && (d.get('skippedMonths', null) == null || (d.skippedMonths is list && d.skippedMonths.size() <= 600));
+        && (d.get('skippedMonths', null) == null || (d.skippedMonths is list && d.skippedMonths.size() <= 600))
+        && (d.get('outstandingHistory', null) == null || (d.outstandingHistory is list && d.outstandingHistory.size() <= 1000));
     }
 
     function assetShape(d) {
@@ -276,6 +279,9 @@ service cloud.firestore {
       return (id == 'budgetSplit' && d.keys().hasOnly(baseKeys().concat(['plans', 'history'])) && d.get('plans', null) is map && d.plans.size() <= 20 && (d.get('history', null) == null || (d.history is map && d.history.size() <= 600)))
         || (id == 'budgetGlobal' && d.keys().hasOnly(baseKeys().concat(['totalCents'])) && optInt(d, 'totalCents', 1, 100000000000))
         || (id == 'importTombstones' && d.keys().hasOnly(baseKeys().concat(['ids'])) && d.get('ids', []) is list && d.get('ids', []).size() <= 5000)
+        // Jour de début du mois comptable (1 à 28) et accord pour partager les noms de dettes / objectifs avec l'IA.
+        || (id == 'monthStart' && d.keys().hasOnly(baseKeys().concat(['day'])) && reqInt(d, 'day', 1, 28))
+        || (id == 'ai' && d.keys().hasOnly(baseKeys().concat(['shareNames'])) && reqBool(d, 'shareNames'))
         || (id == 'alerts'
             && d.keys().hasOnly(baseKeys().concat(['budget', 'overspend', 'subscription', 'savingsRate']))
             && d.get('budget', {}) is map && d.get('overspend', {}) is map && d.get('subscription', {}) is map && d.get('savingsRate', {}) is map)

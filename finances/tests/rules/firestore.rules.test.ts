@@ -541,6 +541,20 @@ describe('usage commun inchangé', () => {
     await assertSucceeds(setDoc(doc(f, `households/${HID}/settings/budgetSplit`), { ...stamp('alice'), plans: { alice: { commonCents: 150000, savingsCents: 0, investCents: 0 } }, history: { '0000-00': { alice: { commonCents: 100000 } }, '2026-12': { alice: { commonCents: 150000 } } } }))
     await assertFails(setDoc(doc(f, `households/${HID}/settings/budgetSplit`), { ...stamp('alice'), plans: {}, history: 'x' }))
     await assertSucceeds(setDoc(doc(db('bea'), `households/${HID}/settings/budgetGlobal`), { ...stamp('bea'), totalCents: 300000 }))
+    // Jour de début de mois (1 à 28), consentement IA, catégorie de remboursement, historique d'un capital restant dû.
+    await assertSucceeds(setDoc(doc(f, `households/${HID}/settings/monthStart`), { ...stamp('alice'), day: 1 }))
+    await assertFails(setDoc(doc(f, `households/${HID}/settings/monthStart`), { ...stamp('alice'), day: 31 }))
+    await assertFails(setDoc(doc(f, `households/${HID}/settings/monthStart`), { ...stamp('alice'), day: 'six' }))
+    await assertSucceeds(setDoc(doc(f, `households/${HID}/settings/ai`), { ...stamp('alice'), shareNames: true }))
+    await assertFails(setDoc(doc(f, `households/${HID}/settings/ai`), { ...stamp('alice'), shareNames: 'oui' }))
+    await assertSucceeds(setDoc(doc(f, `households/${HID}/incomes/refund1`), income('alice', { type: 'reimbursement', refundCategoryId: 'courses' })))
+    await assertFails(setDoc(doc(f, `households/${HID}/incomes/refund2`), income('alice', { type: 'reimbursement', refundCategoryId: 42 })))
+    await assertSucceeds(
+      setDoc(doc(f, `households/${HID}/debts/d2`), {
+        ...stamp('alice'), type: 'mortgage', name: 'Maison', lender: null, contractNumber: null, principalCents: 20000000, outstandingCents: 18000000, annualRate: 3.2, startDate: Timestamp.now(), termMonths: 240, monthlyPaymentCents: 90000, insuranceCents: 2000, feesCents: 0, archived: false,
+        outstandingHistory: [{ valueCents: 18000000, date: Timestamp.now() }],
+      }),
+    )
     await assertFails(setDoc(doc(f, `households/${HID}/settings/inconnu`), { ...stamp('alice'), x: 1 }))
   })
 })
