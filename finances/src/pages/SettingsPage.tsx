@@ -1,32 +1,23 @@
 import { useState } from 'react'
-import { LogOut, Monitor, Moon, Sun } from 'lucide-react'
+import { LogOut } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { DeleteAccountCard } from '@/components/settings/DeleteAccountCard'
 import { AlertSettingsCard } from '@/components/settings/AlertSettingsCard'
 import { MonthStartCard } from '@/components/settings/MonthStartCard'
+import { ThemeCard } from '@/components/settings/ThemeCard'
 import { PrivacyCard } from '@/components/settings/PrivacyCard'
 import { PushNotificationsCard } from '@/components/settings/PushNotificationsCard'
 import { Button, Card, Notice, TextField } from '@/components/ui'
 import { useAlertSettings } from '@/hooks/useAlertSettings'
 import { useAuth, useCurrentUser } from '@/hooks/useAuth'
 import { useHousehold } from '@/hooks/useHousehold'
-import { useTheme } from '@/hooks/useTheme'
-import type { ThemePreference } from '@/contexts/ThemeContext'
 import { logout } from '@/services/authService'
 import { updateUserProfile } from '@/services/userService'
 import { toUserMessage } from '@/utils/firebaseErrors'
-import styles from './SettingsPage.module.css'
-
-const THEMES: { value: ThemePreference; label: string; icon: typeof Sun }[] = [
-  { value: 'dark', label: 'Sombre', icon: Moon },
-  { value: 'light', label: 'Clair', icon: Sun },
-  { value: 'system', label: 'Système', icon: Monitor },
-]
 
 export function SettingsPage() {
   const user = useCurrentUser()
   const { profile } = useAuth()
-  const { preference, setPreference } = useTheme()
   const { household } = useHousehold()
   const alertSettings = useAlertSettings(household.id)
   const [displayName, setDisplayName] = useState(profile?.displayName ?? '')
@@ -46,22 +37,7 @@ export function SettingsPage() {
     <div className="stack animate-in">
       <PageHeader title="Paramètres" />
 
-      <Card title="Apparence">
-        <div className={styles.segmented} role="radiogroup" aria-label="Thème">
-          {THEMES.map(({ value, label, icon: Icon }) => (
-            <button
-              key={value}
-              type="button"
-              role="radio"
-              aria-checked={preference === value}
-              className={[styles.segment, preference === value && styles.selected].filter(Boolean).join(' ')}
-              onClick={() => setPreference(value)}
-            >
-              <Icon size={16} aria-hidden /> {label}
-            </button>
-          ))}
-        </div>
-      </Card>
+      <ThemeCard />
 
       <MonthStartCard />
 

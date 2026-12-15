@@ -483,6 +483,12 @@ describe('confidentialité : le personnel est privé', () => {
     await assertSucceeds(setDoc(doc(db('alice'), priv('alice', 'privateSettings', 'categoryRules')), memory('alice')))
     await assertFails(getDoc(doc(db('bea'), priv('alice', 'privateSettings', 'categoryRules'))))
     await assertFails(setDoc(doc(db('alice'), priv('alice', 'privateSettings', 'autre')), memory('alice')))
+    // Thème synchronisé : privé à son propriétaire, valeurs contrôlées.
+    await assertSucceeds(setDoc(doc(db('alice'), priv('alice', 'privateSettings', 'theme')), { ...stamp('alice'), palette: 'maison', mode: 'system' }))
+    await assertFails(setDoc(doc(db('alice'), priv('alice', 'privateSettings', 'theme')), { ...stamp('alice'), palette: 'rose', mode: 'dark' }))
+    await assertFails(setDoc(doc(db('alice'), priv('alice', 'privateSettings', 'theme')), { ...stamp('alice'), palette: 'clarte', mode: 'sombre' }))
+    await assertFails(getDoc(doc(db('bea'), priv('alice', 'privateSettings', 'theme'))))
+    await assertFails(setDoc(doc(db('bea'), priv('alice', 'privateSettings', 'theme')), { ...stamp('bea'), palette: 'clarte', mode: 'light' }))
     // L'ancien emplacement partagé n'existe plus.
     await assertFails(setDoc(doc(db('alice'), `households/${HID}/settings/categoryRules`), memory('alice')))
   })

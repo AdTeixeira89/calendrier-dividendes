@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr" data-theme="dark">
+<html lang="fr" data-theme="dark" data-palette="cockpit">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -14,11 +14,13 @@
     <link rel="icon" href="/favicon.svg" sizes="any" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon-180x180.png" />
     <script>
-      // Applique le thème avant le premier rendu (évite un flash de couleur).
+      // Applique le thème (palette + jour/nuit) avant le premier rendu : évite un flash de couleur.
       try {
-        var t = localStorage.getItem('foyer.theme')
-        if (t === 'light' || (t === 'system' && matchMedia('(prefers-color-scheme: light)').matches))
-          document.documentElement.dataset.theme = 'light'
+        var m = localStorage.getItem('foyer.theme')
+        var p = localStorage.getItem('foyer.palette')
+        var r = document.documentElement
+        if (m === 'light' || (m === 'system' && matchMedia('(prefers-color-scheme: light)').matches)) r.dataset.theme = 'light'
+        if (p === 'maison' || p === 'clarte' || p === 'cockpit') r.dataset.palette = p
       } catch (e) {}
     </script>
   </head>

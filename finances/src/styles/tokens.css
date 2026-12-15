@@ -1,11 +1,16 @@
 /* =============================================================================
-   DESIGN TOKENS — "Cockpit"
+   DESIGN TOKENS — trois palettes × jour / nuit (attributs data-palette et data-theme)
+   Toutes les couleurs de l'application viennent d'ici : aucun écran ne code une couleur en dur.
+   Un bloc [data-palette][data-theme] s'applique aussi à un simple élément (aperçus des Paramètres).
+
+   « Cockpit"
    Fond nuit profond, surfaces en verre légèrement bleuté, un accent indigo→menthe
    réservé aux actions et aux données clés. Couleurs sémantiques stables :
    revenus = menthe, dépenses = corail, épargne = indigo, dette = ambre.
    ============================================================================= */
 :root,
-:root[data-theme='dark'] {
+:root[data-theme='dark'],
+[data-palette='cockpit'][data-theme='dark'] {
   color-scheme: dark;
 
   --bg: #070a12;
@@ -27,6 +32,7 @@
   --accent-gradient: linear-gradient(135deg, #6d7cff 0%, #4fb0e6 55%, #2ee6c5 100%);
   --accent-contrast: #060913;
   --focus-ring: 0 0 0 3px rgb(124 139 255 / 0.45);
+  --accent-shadow: rgb(109 124 255 / 0.7);
 
   --income: #34e0a1;
   --expense: #ff7a8a;
@@ -42,7 +48,8 @@
   --backdrop: rgb(3 5 10 / 0.66);
 }
 
-:root[data-theme='light'] {
+:root[data-theme='light'],
+[data-palette='cockpit'][data-theme='light'] {
   color-scheme: light;
 
   --bg: #f4f6fb;
@@ -64,6 +71,7 @@
   --accent-gradient: linear-gradient(135deg, #4f5ff0 0%, #2b8fd6 55%, #0fb89a 100%);
   --accent-contrast: #ffffff;
   --focus-ring: 0 0 0 3px rgb(79 95 240 / 0.35);
+  --accent-shadow: rgb(109 124 255 / 0.7);
 
   --income: #0c9f6d;
   --expense: #e2445c;
@@ -77,6 +85,164 @@
   --track: rgb(30 41 82 / 0.08);
   --shadow: 0 1px 2px rgb(13 20 38 / 0.04), 0 12px 32px -16px rgb(13 20 38 / 0.18);
   --backdrop: rgb(13 20 38 / 0.4);
+}
+
+/* ===========================================================================
+   MAISON CHALEUREUSE — crème, terracotta, olive
+   =========================================================================== */
+[data-palette='maison'][data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #fbf5ea;
+  --bg-glow: radial-gradient(1200px 600px at 10% -10%, rgb(180 83 47 / 0.1), transparent 60%),
+    radial-gradient(900px 500px at 110% 10%, rgb(107 122 47 / 0.1), transparent 60%);
+  --surface: rgb(255 252 246 / 0.86);
+  --surface-solid: #fffcf6;
+  --surface-raised: #fffdf8;
+  --surface-hover: #f3eadb;
+  --border: rgb(92 64 40 / 0.14);
+  --border-strong: rgb(92 64 40 / 0.28);
+
+  --text: #2e2218;
+  --text-muted: #5d4a3a;
+  --text-subtle: #7a6655;
+
+  --accent: #b4532f;
+  --accent-2: #6b7a2f;
+  --accent-gradient: linear-gradient(135deg, #b4532f 0%, #a9632f 55%, #6b7a2f 100%);
+  --accent-contrast: #ffffff;
+  --focus-ring: 0 0 0 3px rgb(180 83 47 / 0.35);
+  --accent-shadow: rgb(180 83 47 / 0.55);
+
+  --income: #4d7a1f;
+  --expense: #b8432f;
+  --saving: #7b4f7a;
+  --debt: #a8680a;
+  --info: #2f6f8f;
+  --success: #4d7a1f;
+  --warning: #a8680a;
+  --danger: #b3261e;
+
+  --track: rgb(92 64 40 / 0.1);
+  --shadow: 0 1px 2px rgb(60 40 20 / 0.05), 0 12px 32px -16px rgb(60 40 20 / 0.22);
+  --backdrop: rgb(46 34 24 / 0.45);
+}
+
+[data-palette='maison'][data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #1c1511;
+  --bg-glow: radial-gradient(1200px 600px at 10% -10%, rgb(224 122 79 / 0.14), transparent 60%),
+    radial-gradient(900px 500px at 110% 10%, rgb(167 184 90 / 0.09), transparent 60%);
+  --surface: rgb(39 30 24 / 0.78);
+  --surface-solid: #271e18;
+  --surface-raised: #30251e;
+  --surface-hover: #3a2d24;
+  --border: rgb(230 200 170 / 0.14);
+  --border-strong: rgb(230 200 170 / 0.28);
+
+  --text: #f6ece0;
+  --text-muted: #c4b2a0;
+  --text-subtle: #9c8a78;
+
+  --accent: #e07a4f;
+  --accent-2: #a7b85a;
+  --accent-gradient: linear-gradient(135deg, #e07a4f 0%, #d4955a 55%, #a7b85a 100%);
+  --accent-contrast: #1c1511;
+  --focus-ring: 0 0 0 3px rgb(224 122 79 / 0.45);
+  --accent-shadow: rgb(224 122 79 / 0.55);
+
+  --income: #a9c25a;
+  --expense: #ff8a6b;
+  --saving: #d9a0c8;
+  --debt: #f0b24a;
+  --info: #7cc0d8;
+  --success: #a9c25a;
+  --warning: #f0b24a;
+  --danger: #ff7a6b;
+
+  --track: rgb(230 200 170 / 0.14);
+  --shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 12px 32px -12px rgb(0 0 0 / 0.6);
+  --backdrop: rgb(12 8 5 / 0.66);
+}
+
+/* ===========================================================================
+   CLARTÉ BANCAIRE — blanc, bleu, ardoise
+   =========================================================================== */
+[data-palette='clarte'][data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #f6f8fb;
+  --bg-glow: radial-gradient(1200px 600px at 10% -10%, rgb(29 78 216 / 0.07), transparent 60%),
+    radial-gradient(900px 500px at 110% 10%, rgb(14 116 144 / 0.07), transparent 60%);
+  --surface: rgb(255 255 255 / 0.9);
+  --surface-solid: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-hover: #eef2f7;
+  --border: rgb(15 27 45 / 0.1);
+  --border-strong: rgb(15 27 45 / 0.22);
+
+  --text: #0f1b2d;
+  --text-muted: #475569;
+  --text-subtle: #64748b;
+
+  --accent: #1d4ed8;
+  --accent-2: #0e7490;
+  --accent-gradient: linear-gradient(135deg, #1d4ed8 0%, #1d63c4 55%, #0e7490 100%);
+  --accent-contrast: #ffffff;
+  --focus-ring: 0 0 0 3px rgb(29 78 216 / 0.35);
+  --accent-shadow: rgb(29 78 216 / 0.5);
+
+  --income: #047857;
+  --expense: #be123c;
+  --saving: #4338ca;
+  --debt: #b45309;
+  --info: #0369a1;
+  --success: #047857;
+  --warning: #b45309;
+  --danger: #b91c1c;
+
+  --track: rgb(15 27 45 / 0.08);
+  --shadow: 0 1px 2px rgb(15 27 45 / 0.05), 0 12px 32px -16px rgb(15 27 45 / 0.16);
+  --backdrop: rgb(15 27 45 / 0.42);
+}
+
+[data-palette='clarte'][data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #0b1220;
+  --bg-glow: radial-gradient(1200px 600px at 10% -10%, rgb(96 165 250 / 0.12), transparent 60%),
+    radial-gradient(900px 500px at 110% 10%, rgb(56 189 248 / 0.07), transparent 60%);
+  --surface: rgb(17 27 46 / 0.78);
+  --surface-solid: #111b2e;
+  --surface-raised: #172338;
+  --surface-hover: #1d2b45;
+  --border: rgb(163 177 200 / 0.14);
+  --border-strong: rgb(163 177 200 / 0.28);
+
+  --text: #e8eef9;
+  --text-muted: #a3b1c8;
+  --text-subtle: #7f8ea8;
+
+  --accent: #60a5fa;
+  --accent-2: #38bdf8;
+  --accent-gradient: linear-gradient(135deg, #60a5fa 0%, #4db0f5 55%, #38bdf8 100%);
+  --accent-contrast: #07101f;
+  --focus-ring: 0 0 0 3px rgb(96 165 250 / 0.45);
+  --accent-shadow: rgb(96 165 250 / 0.5);
+
+  --income: #34d399;
+  --expense: #fb7185;
+  --saving: #a5b4fc;
+  --debt: #fbbf24;
+  --info: #38bdf8;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --danger: #f87171;
+
+  --track: rgb(163 177 200 / 0.14);
+  --shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 12px 32px -12px rgb(0 0 0 / 0.6);
+  --backdrop: rgb(3 6 14 / 0.66);
 }
 
 :root {

@@ -2,6 +2,7 @@ import { Fragment, useState } from "react";
 import { FullPageSpinner } from "@/components/ui";
 import { useHousehold } from "@/hooks/useHousehold";
 import { useMonthStart } from "@/hooks/useMonthStart";
+import { ThemeSync } from '@/components/settings/ThemeSync'
 import { usePrivacyMigration } from "@/hooks/usePrivacyMigration";
 import { Outlet } from "react-router-dom";
 import { BottomNav } from "./BottomNav";
@@ -35,6 +36,7 @@ export function AppShell() {
           onClose={() => setQuickAddOpen(false)}
         />
         <StatusBanners />
+      <ThemeSync />
       </div>
     </Fragment>
   );

@@ -48,7 +48,7 @@
 .primary {
   background: var(--accent-gradient);
   color: var(--accent-contrast);
-  box-shadow: 0 8px 24px -10px rgb(109 124 255 / 0.7);
+  box-shadow: 0 8px 24px -10px var(--accent-shadow);
 }
 
 .primary:hover:not(:disabled) {
