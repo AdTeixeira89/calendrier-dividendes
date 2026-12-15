@@ -347,6 +347,10 @@ t('20. Analyse des dividendes : droits à chaque détachement (quantité de la v
     assert.strictEqual(st.payments[0].revisions.length, 3, 'une révision par modification');
   });
 
+  t('P2. Ancien identifiant non préfixé : jamais rapproché d\'un versement d\'un AUTRE courtier connu', () => {
+    const st = mkState(); st.payments.push({ id: 'old', holdingId: 'h1', payDate: '2026-05-05', gross: 100, tax: 30, net: 70, currency: 'EUR', source: 'csv', verified: true, extId: 'SAME', origin: { broker: 'Trade Republic' } });
+    const rep = run(st, [row({ account: 'deg', holdingId: 'h2', brokerId: 'SAME', origin: { broker: 'DEGIRO' } })]); assert.deepStrictEqual([rep.fresh, st.payments.length], [1, 2]);
+  });
   t('P2. Anciens versements importés avec l\'identifiant courtier non préfixé : adoptés (nouvel identifiant), jamais dupliqués', () => {
     const st = mkState(); st.payments.push({ id: 'old', holdingId: 'h1', payDate: '2026-05-05', gross: 100, tax: 30, net: 70, currency: 'EUR', source: 'csv', verified: true, extId: 'ID-OLD' });
     const rep = run(st, [row({ brokerId: 'ID-OLD' })]); assert.deepStrictEqual([rep.fresh, rep.adopted, st.payments.length], [0, 1, 1]); assert.ok(st.payments[0].extId !== 'ID-OLD');

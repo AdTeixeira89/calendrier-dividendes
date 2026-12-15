@@ -138,7 +138,7 @@
   function reconcile(state, incoming, opts) {
     opts = opts || {}; const res = { fresh: [], known: [], updated: [], adopted: [], ignored: [], anomalies: [], repeated: 0 };
     const real = (state.payments || []).filter(isReal), byExt = new Map(), byPrev = new Map(); real.forEach((p) => { if (p.extId) byExt.set(p.extId, p); (p.prevExtIds || []).forEach((x) => byPrev.set(x, p)); });
-    const used = new Set(), accountOf = (p) => { const h = (state.holdings || []).concat(state.archive || []).find((x) => x.id === p.holdingId); return p.account || (h && h.account) || ''; };
+    const used = new Set();
     const ok = (it) => it.payDate && num(it.gross) > 0 && it.holdingId;
     // versements existants déjà désignés par leur identifiant dans ce fichier : une correction ne peut jamais en prendre un autre ligne
     const claimed = new Set(); incoming.forEach((it) => { if (ok(it) && byExt.has(it.extId)) claimed.add(byExt.get(it.extId).id); });
@@ -147,8 +147,8 @@
       if (it.repeatedId) res.repeated++;
       if (!ok(it)) { res.ignored.push({ item: it, reason: !it.payDate ? 'date manquante' : !(num(it.gross) > 0) ? 'montant brut nul ou manquant' : 'position introuvable' }); return; }
       let ex = byExt.get(it.extId), how = 'id';
-      if (!ex && it.legacyExt) {        // ancien format : identifiant du courtier sans préfixe de compte, accepté seulement pour le même compte
-        const lx = byExt.get(it.legacyExt); if (lx && !used.has(lx.id) && (lx.holdingId === it.holdingId || accountOf(lx) === (it.account || ''))) { ex = lx; how = 'legacy'; }
+      if (!ex && it.legacyExt) {        // ancien format : identifiant du courtier sans préfixe, accepté sauf si le courtier d'origine est connu et différent
+        const lx = byExt.get(it.legacyExt); if (lx && !used.has(lx.id) && !(it.origin && it.origin.broker && lx.origin && lx.origin.broker && lx.origin.broker !== it.origin.broker)) { ex = lx; how = 'legacy'; }
       }
       if (!ex && opts.legacyIds) for (const id of opts.legacyIds(it)) { ex = byExt.get(id); if (ex) break; }
       if (!ex && it.brokerId && it.origin && it.origin.broker) {      // même courtier, même identifiant, mais rangé dans un autre compte du même courtier : c'est le même versement (il suit la position désignée)
