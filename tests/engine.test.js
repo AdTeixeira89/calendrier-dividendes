@@ -546,3 +546,70 @@ console.log(n + ' tests passed');
     assert.strictEqual(E.dividendProposals(s, td2, uid, { noArchive: true }).proposals.some((x) => x.closed), false);
   });
 })();
+
+/* ---------- PROMPT 4 : prévisions sur la quantité au détachement, prime de fidélité incluse ---------- */
+(function () {
+  const td = new Date(2026, 9, 12), uid = () => 'p';
+  const T = (id, date, type, qty) => ({ id, holdingId: 'h', date, type, qty, price: 10, fees: 0, currency: 'EUR', amountAcct: qty * 10, acctCur: 'EUR', source: 'degiro' });
+  const H = (o) => Object.assign({ id: 'h', ticker: 'AI.PA', displayTicker: 'AI.PA', name: 'Air Liquide', isin: 'FR0000120073', type: 'stock', currency: 'EUR', quantity: 30, avgCost: 100, account: 'a', dividend: {} }, o);
+
+  t('P4. Prévision : quantité détenue la veille du détachement (et non la quantité actuelle)', () => {
+    // 10 titres depuis 2025 + 20 achetés le 10 août 2026 ; dividende annuel payé le 15 août (détachement estimé 10 jours avant, le 5 août) → 10 titres éligibles
+    const h = H({ quantity: 30, dividend: { lastAmount: 1, anchorMonth: 8, frequency: 'annual', dateKind: 'pay', payDay: 15, payLagDays: 10 } });
+    const s = { holdings: [h], payments: [], transactions: [T('b1', '2025-01-10', 'buy', 10), T('b2', '2026-08-10', 'buy', 20)] };
+    const ev = E.buildEvents(s, new Date(2026, 7, 1), new Date(2026, 7, 31), td).filter((x) => !x.detached);
+    assert.deepStrictEqual(ev.map((x) => [x.date, x.qty, x.gross]), [['2026-08-15', 10, 10]], '10 titres au détachement, pas 30');
+  });
+
+  t('P4. Deux versements confirmés le même mois : les deux sont conservés ; un versement réel n\'en remplace qu\'UN', () => {
+    const h = H({ quantity: 10, dividend: { lastAmount: 1, anchorMonth: 12, frequency: 'annual', dateKind: 'pay', confirmed: [{ payDate: '2026-12-10', amount: 1 }, { payDate: '2026-12-22', amount: 0.5 }] } });
+    const s = { holdings: [h], payments: [], transactions: [T('b1', '2025-01-10', 'buy', 10)] };
+    const ev = E.buildEvents(s, new Date(2026, 11, 1), new Date(2026, 11, 31), td);
+    assert.deepStrictEqual(ev.map((x) => [x.date, x.status, x.gross]), [['2026-12-10', 'confirmed', 10], ['2026-12-22', 'confirmed', 5]], 'les deux confirmés');
+    s.payments = [{ id: 'p1', holdingId: 'h', payDate: '2026-12-10', exDate: null, qty: 10, perShare: 1, gross: 10, currency: 'EUR', source: 'manual', verified: true }];
+    const ev2 = E.buildEvents(s, new Date(2026, 11, 1), new Date(2026, 11, 31), td);
+    assert.deepStrictEqual(ev2.map((x) => [x.date, x.status, x.gross]), [['2026-12-10', 'received', 10], ['2026-12-22', 'confirmed', 5]], 'le reçu prend la place d\'un seul confirmé');
+  });
+
+  t('P4. Prime de fidélité (+10 % pour les titres détenus 2 ans) : 30 titres × 3,70 = 111 € → 122,10 € ; seulement les titres éligibles', () => {
+    const items = [['2026-05-18', 3.7]], loyalty = { pct: 10, years: 2 };
+    const mk = (tx, dv) => ({ holdings: [H({ dividend: dv || { loyalty }, divHist: { at: '2026-10-01', currency: 'EUR', items } })], archive: [], payments: [], transactions: tx });
+    const all = mk([T('b1', '2023-01-10', 'buy', 30)]);
+    let r = E.dividendProposals(all, td, uid).proposals; assert.deepStrictEqual([r[0].qty, r[0].gross, r[0].bonus], [30, 122.1, 11.1], '122,10 € (111 + prime 11,10)');
+    const part = mk([T('b1', '2023-01-10', 'buy', 15), T('b2', '2026-01-10', 'buy', 15)]);       // 15 titres seulement ont 2 ans au détachement
+    r = E.dividendProposals(part, td, uid).proposals; assert.deepStrictEqual([r[0].qty, r[0].gross], [30, 116.55], '111 + 10 % sur 15 titres éligibles');
+    const none = mk([T('b1', '2023-01-10', 'buy', 30)], {});
+    r = E.dividendProposals(none, td, uid).proposals; assert.deepStrictEqual([r[0].gross, r[0].bonus || 0], [111, 0], 'sans prime configurée : jamais inventée');
+    const sold = mk([T('b1', '2023-01-10', 'buy', 40), T('b2', '2026-01-10', 'sell', 10)]); r = E.dividendProposals(sold, td, uid).proposals; assert.strictEqual(r[0].gross, 122.1, 'titres vendus avant : seuls les 30 restants comptent');
+    // même moteur pour la prévision du calendrier
+    const h = H({ quantity: 30, dividend: { lastAmount: 3.7, anchorMonth: 5, frequency: 'annual', dateKind: 'pay', payDay: 28, payLagDays: 10, loyalty } });
+    const ev = E.buildEvents({ holdings: [h], payments: [], transactions: [T('b1', '2023-01-10', 'buy', 30)] }, new Date(2027, 4, 1), new Date(2027, 4, 31), td);
+    assert.strictEqual(ev[0].gross, 122.1, 'prévision du calendrier = même calcul');
+  });
+
+  t('P4. Retenue estimée : signalée comme estimée (jamais présentée comme réelle) ; inconnue = null', () => {
+    const items = [['2026-05-18', 3.7]];
+    const s = { holdings: [H({ dividend: { taxRate: 30 }, divHist: { at: '2026-10-01', currency: 'EUR', items } })], archive: [], payments: [], transactions: [T('b1', '2023-01-10', 'buy', 30)] };
+    let r = E.dividendProposals(s, td, uid).proposals[0]; assert.deepStrictEqual([r.tax, r.net, r.taxEstimated], [33.3, 77.7, true]);
+    s.holdings[0].dividend = {}; r = E.dividendProposals(s, td, uid).proposals[0]; assert.deepStrictEqual([r.tax, r.net, !!r.taxEstimated], [null, null, false]);
+    const h = H({ quantity: 10, dividend: { lastAmount: 1, anchorMonth: 12, frequency: 'annual', dateKind: 'pay', taxRate: 30, confirmed: [{ payDate: '2026-12-10', amount: 1 }] } });
+    const ev = E.buildEvents({ holdings: [h], payments: [], transactions: [T('b1', '2025-01-10', 'buy', 10)] }, new Date(2026, 11, 1), new Date(2026, 11, 31), td);
+    assert.deepStrictEqual([ev[0].tax, !!ev[0].taxEstimated], [3, true], 'prévision : retenue estimée signalée');
+    const real = E.buildEvents({ holdings: [h], payments: [{ id: 'p', holdingId: 'h', payDate: '2026-12-10', qty: 10, gross: 10, tax: 2.5, net: 7.5, currency: 'EUR', source: 'manual', verified: true }], transactions: [T('b1', '2025-01-10', 'buy', 10)] }, new Date(2026, 11, 1), new Date(2026, 11, 31), td);
+    assert.deepStrictEqual([real[0].status, real[0].tax, !!real[0].taxEstimated], ['received', 2.5, false], 'versement réel : retenue réelle');
+  });
+
+  t('P4. Devise du dividende (8 HKD) : conservée à l\'actualisation et dans les événements, jamais relue en euros', () => {
+    const M = require('../market.js');
+    const h = H({ currency: 'EUR', price: 30, dividend: { currency: 'HKD', lastAmount: 8, anchorMonth: 5, frequency: 'annual', dateKind: 'pay', payDay: 20 } });
+    for (let i = 0; i < 3; i++) M.applyToHolding(h, { currency: 'EUR', price: 30 + i, dividends: [{ exDate: '2026-05-10', amount: 0.9 }] }, '2026-10-12');
+    assert.deepStrictEqual([h.dividend.currency, h.dividend.lastAmount], ['HKD', 8], 'devise et montant saisis conservés après 3 actualisations');
+    M.applyToHolding(h, { price: 31, dividends: [{ exDate: '2026-05-10', amount: 0.9 }] }, '2026-10-12'); assert.deepStrictEqual([h.currency, h.dividend.currency, h.dividend.lastAmount], ['EUR', 'HKD', 8], 'sans cotation (devise absente) : rien n\'est réinterprété');
+    const ev = E.buildEvents({ holdings: [h], payments: [], transactions: [] }, new Date(2027, 4, 1), new Date(2027, 4, 31), td);
+    assert.deepStrictEqual([ev[0].currency, ev[0].perShare], ['HKD', 8], 'événement prévu en HKD');
+    // versement enregistré en HKD : sa devise ne change jamais
+    const s = { holdings: [h], payments: [{ id: 'p', holdingId: 'h', payDate: '2026-05-20', qty: 10, gross: 80, currency: 'HKD', source: 'manual', verified: true }], transactions: [] };
+    M.applyToHolding(h, { currency: 'EUR', price: 30, dividends: [{ exDate: '2026-05-10', amount: 0.9 }] }, '2026-10-12');
+    const ev2 = E.buildEvents(s, new Date(2026, 4, 1), new Date(2026, 4, 31), td); assert.deepStrictEqual([ev2[0].currency, ev2[0].gross], ['HKD', 80]);
+  });
+})();

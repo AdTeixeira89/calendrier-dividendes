@@ -91,6 +91,25 @@
     return Math.max(0, txs.filter((t) => t.date <= dateISO).reduce((s, t) => s + signed(t), 0));
   }
 
+  /* UN SEUL calcul du « dû » d'un détachement (prévisions du calendrier ET dividendes calculés) : quantité détenue la veille du détachement, + prime de fidélité éventuelle.
+     Prime (h.dividend.loyalty = { pct, years }, saisie par l'utilisateur : l'éligibilité ne se devine pas) : pct % de plus sur les titres détenus sans interruption depuis `years` ans avant le détachement
+     (quantité minimale détenue sur la période). Sans historique d'opérations, seule la date d'ajout (addedAt) peut l'établir. */
+  function loyaltyOf(h) { const l = h.dividend && h.dividend.loyalty; return l && num(l.pct) > 0 && num(l.years) > 0 ? { pct: num(l.pct), years: num(l.years) } : null; }
+  function bonusQtyAt(state, h, exDate, qtyBefore, qty) {
+    const l = loyaltyOf(h); if (!l || !(qty > 0)) return 0;
+    const start = addDaysISO(exDate, -Math.round(l.years * 365.25)), txs = (state.transactions || []).filter((t) => t.holdingId === h.id && (t.type === 'buy' || t.type === 'sell'));
+    if (!txs.length) return h.addedAt && h.addedAt <= start ? qty : 0;
+    let m = Math.min(qty, qtyBefore(start));
+    txs.filter((t) => t.type === 'sell' && t.date >= start && t.date < exDate).forEach((t) => { m = Math.min(m, qtyBefore(addDaysISO(t.date, 1))); });
+    return Math.max(0, m);
+  }
+  /* → { qty, bonusQty, bonus (montant), gross } pour un dividende par titre `ps` détaché à `exDate`. qtyBefore(dateISO) = quantité détenue avant ce jour. */
+  function dueAt(state, h, exDate, ps, qtyBefore) {
+    const qty = qtyBefore(exDate), bq = bonusQtyAt(state, h, exDate, qtyBefore, qty), l = loyaltyOf(h);
+    const bonus = bq > 0 && l ? ps * bq * l.pct / 100 : 0;
+    return { qty, bonusQty: bq, bonus, gross: ps * qty + bonus };
+  }
+
   /* Position et prix de revient moyen pondéré : UN SEUL moteur de coût moyen, le grand livre (Ledger.run), pour tous les chemins d'import.
      Ordre : date, heure, puis achat avant vente ; frais d'achat dans le coût, frais de vente dans le résultat ; splits validés, livraisons gratuites et retraits gérés ;
      un montant inconnu rend le PRU INCONNU (null), jamais un PRU inventé ; une vente supérieure à la détention est plafonnée et signalée (negative).
@@ -129,9 +148,11 @@
     const keep = (hid) => !filterIds || filterIds.has(hid);
     const events = [];
     const taken = new Set();   // holdingId|YYYY-MM déjà couverts par un versement réel
+    const realCnt = {};        // holdingId|YYYY-MM → nombre de versements réels (un versement réel ne remplace qu'UN versement confirmé du mois)
 
     D.realPayments(state).filter((p) => p.kind !== 'rompu').forEach((p) => {            // uniquement les versements réellement perçus ; estimations et prévisions sont calculées à part
       [p.exDate, p.payDate].forEach((d) => { if (d) taken.add(p.holdingId + '|' + ym(d)); });
+      Array.from(new Set([p.exDate, p.payDate].filter(Boolean).map(ym))).forEach((k) => { realCnt[p.holdingId + '|' + k] = (realCnt[p.holdingId + '|' + k] || 0) + 1; });
       const date = p.payDate || p.exDate;
       if (!date || date < fromISO || date > toISO_ || !keep(p.holdingId) || !byId[p.holdingId]) return;
       const h = byId[p.holdingId];
@@ -159,39 +180,42 @@
         if (rec) { usedPay.add(rec.id); return; }
         taken.add(h.id + '|' + ym(exp));
         if (exp < fromISO || exp > toISO_ || exp < oldestUnrecorded || (h.addedAt && exp < h.addedAt)) return;
-        const q = quantityAt(state, h, x.exDate); if (!(q > 0)) return;
-        const g = num(x.amount) * q;
-        events.push(makeEvent(base, { id: 'd-' + h.id + '-' + x.exDate, date: exp, dateKind: 'pay', status: exp >= todayISO ? 'confirmed' : 'unrecorded', detached: true, exDate: x.exDate, perShare: num(x.amount), qty: q, gross: g,
-          tax: rate === null ? null : g * rate / 100, net: rate === null ? null : g * (1 - rate / 100) }));
+        const du = dueAt(state, h, x.exDate, num(x.amount), (d) => quantityAt(state, h, addDaysISO(d, -1))); if (!(du.qty > 0)) return;
+        const g = du.gross;
+        events.push(makeEvent(base, { id: 'd-' + h.id + '-' + x.exDate, date: exp, dateKind: 'pay', status: exp >= todayISO ? 'confirmed' : 'unrecorded', detached: true, exDate: x.exDate, perShare: num(x.amount), qty: du.qty, bonus: du.bonus || 0, gross: g,
+          tax: rate === null ? null : g * rate / 100, net: rate === null ? null : g * (1 - rate / 100), taxEstimated: rate !== null }));
       });
+      const qtyBefore = (d) => quantityAt(state, h, addDaysISO(d, -1));
       for (let y = from.getFullYear(); y <= to.getFullYear(); y++) {
         for (let m = 1; m <= 12; m++) {
-          const key = h.id + '|' + y + '-' + pad2(m);
-          if (taken.has(key)) continue;
-          let p = null;
-          // annoncé / confirmé par la société : prioritaire
-          const conf = ((h.dividend || {}).confirmed || []).find((c) => c.payDate && ym(c.payDate) === y + '-' + pad2(m));
-          if (conf) {
-            const amt = num(conf.amount) || num((h.dividend || {}).lastAmount);
-            p = { date: conf.payDate, amount: amt, confirmed: true };
-          } else if (isPayer(h, todayISO)) {
-            const q = P.payoutInMonth(h, y, m);
-            if (q) p = { date: q.date, amount: q.amount, confirmed: false };
+          const key = h.id + '|' + y + '-' + pad2(m), mo = y + '-' + pad2(m);
+          const confs = ((h.dividend || {}).confirmed || []).filter((c) => c.payDate && ym(c.payDate) === mo).sort((a, b) => (a.payDate < b.payDate ? -1 : 1));
+          const list = [];
+          if (confs.length) {
+            // versements annoncés / confirmés : TOUS conservés ; chaque versement réel du mois n'en remplace qu'un
+            const nReal = realCnt[key] || 0; if (nReal === 0 && taken.has(key)) continue;
+            confs.slice(nReal).forEach((c) => list.push({ date: c.payDate, exDate: c.exDate || null, amount: num(c.amount) || num((h.dividend || {}).lastAmount), confirmed: true }));
+          } else {
+            if (taken.has(key) || !isPayer(h, todayISO)) continue;
+            const q = P.payoutInMonth(h, y, m); if (q) list.push({ date: q.date, exDate: null, amount: q.amount, confirmed: false });
           }
-          if (!p || p.date < fromISO || p.date > toISO_) continue;
-          // Passé sans versement enregistré : on ne signale que les 13 derniers mois et jamais avant l'ajout de l'actif.
-          if (p.date < todayISO && !p.confirmed && (p.date < oldestUnrecorded || (h.addedAt && p.date < h.addedAt))) continue;
-          const confirmed = p.confirmed;
-          const qty = p.date > todayISO ? num(h.quantity) : quantityAt(state, h, p.date);
-          if (qty <= 0) continue;
-          const gross = p.amount * qty;
-          events.push(makeEvent(base, {
-            id: 'f-' + h.id + '-' + p.date, date: p.date, currency: divCur(h),
-            dateKind: confirmed ? 'pay' : ((h.dividend || {}).dateKind || 'pay'),
-            status: p.date < todayISO ? 'unrecorded' : (confirmed ? 'confirmed' : 'forecast'),
-            perShare: p.amount, qty, gross,
-            tax: rate === null ? null : gross * rate / 100, net: rate === null ? null : gross * (1 - rate / 100)
-          }));
+          list.forEach((p) => {
+            if (p.date < fromISO || p.date > toISO_) return;
+            // Passé sans versement enregistré : on ne signale que les 13 derniers mois et jamais avant l'ajout de l'actif.
+            if (p.date < todayISO && !p.confirmed && (p.date < oldestUnrecorded || (h.addedAt && p.date < h.addedAt))) return;
+            const confirmed = p.confirmed, dk = confirmed ? 'pay' : ((h.dividend || {}).dateKind || 'pay');
+            const ex = p.exDate || (dk === 'ex' ? p.date : addDaysISO(p.date, -lag));       // détachement estimé : date de paiement − délai appris
+            const due = dueAt(state, h, ex, p.amount, qtyBefore);
+            if (due.qty <= 0) return;
+            const gross = due.gross;
+            events.push(makeEvent(base, {
+              id: 'f-' + h.id + '-' + p.date, date: p.date, currency: divCur(h), exDate: ex, exEstimated: !p.exDate && dk !== 'ex',
+              dateKind: dk,
+              status: p.date < todayISO ? 'unrecorded' : (confirmed ? 'confirmed' : 'forecast'),
+              perShare: p.amount, qty: due.qty, bonus: due.bonus || 0, gross,
+              tax: rate === null ? null : gross * rate / 100, net: rate === null ? null : gross * (1 - rate / 100), taxEstimated: rate !== null
+            }));
+          });
         }
       }
     });
@@ -850,22 +874,17 @@
       const mine = mineAll;
       const rate = taxRate(h), cur = h.divHist.currency || h.currency || 'EUR';
       const priceAt = (ex) => { const hh = h.hist; if (!hh || !hh.from || !hh.c) return null; const m = (Number(ex.slice(0, 4)) - Number(hh.from.slice(0, 4))) * 12 + Number(ex.slice(5, 7)) - Number(hh.from.slice(5, 7)); const v = hh.c[m]; return v > 0 ? v : null; };
-      const same = (p, ex, amt) => {
-        if (p.exDate && p.exDate === ex) return true;
-        const d = p.payDate || p.exDate; if (!d) return false;
-        if (!(ymOf_(d) === ymOf_(ex) || ymOf_(d) === nextYm(ex))) return false;
-        const ps = num(p.perShare) > 0 ? num(p.perShare) : (num(p.qty) > 0 ? num(p.gross) / num(p.qty) : null);
-        return ps === null || Math.abs(ps - amt) <= 0.25 * amt;
-      };
+      const uni = D.exUniverse(state, h.id, h.divHist.items.map((x) => x[0]));
       h.divHist.items.forEach((it) => {
         const ex = it[0], amt = num(it[1]); if (!ex || !(amt > 0) || ex > todayS) return;
         const qty = f.qtyBefore(ex);
         if (!(qty > 1e-9)) { out.notEligible++; return; }                    // pas détenu la veille du détachement (acheté après, ou déjà vendu)
-        const dup = mine.some((p) => same(p, ex, amt));
-        const gross = Math.round(amt * qty * 100) / 100, age = Math.round(dN(todayS) - dN(ex)), px = priceAt(ex);
+        const due = dueAt(state, h, ex, amt, f.qtyBefore);
+        const gross = Math.round(due.gross * 100) / 100, age = Math.round(dN(todayS) - dN(ex)), px = priceAt(ex);
+        const dup = mine.some((p) => D.covers(state, p, { holdingId: h.id, exDate: ex, perShare: amt, gross }, uni));
         const pending = age < 45, atypical = !!(px && amt / px > 0.4);        // < 45 j depuis le détachement : paiement peut-être pas encore reçu ; montant > 40 % du cours : donnée suspecte
-        const row = { id: uid ? uid() : null, holdingId: h.id, ticker: h.displayTicker || h.ticker, name, closed, exDate: ex, payDate: null, qty: Math.round(qty * 1e6) / 1e6, perShare: amt, gross,
-          tax: rate === null ? null : Math.round(gross * rate) / 100, net: rate === null ? null : Math.round(gross * (100 - rate)) / 100, fees: null, currency: cur,
+        const row = { id: uid ? uid() : null, holdingId: h.id, ticker: h.displayTicker || h.ticker, name, closed, exDate: ex, payDate: null, qty: Math.round(qty * 1e6) / 1e6, perShare: amt, gross, bonus: due.bonus > 0 ? Math.round(due.bonus * 100) / 100 : 0, bonusQty: due.bonusQty,
+          tax: rate === null ? null : Math.round(gross * rate) / 100, net: rate === null ? null : Math.round(gross * (100 - rate)) / 100, taxEstimated: rate !== null, fees: null, currency: cur,
           source: 'market-history', estimated: true, ageDays: age, pending, atypical };
         if (dup) out.already.push(row); else { out.proposals.push(row); if (pending) out.pending++; if (atypical) out.atypical++; }
       });
@@ -889,7 +908,7 @@
   }
 
   root.Engine = {
-    cashBalance, valueSeries, portfolioHistory, periodReturn, category, dailyChange, xirr, performance, allocation, ymOf, addYM, closeAt, TYPES, dcaDue, dividendStopped, positionFor, positionFromEntries, isAccumulating, isPayer, dividendStatus, cashTotals, annualPerShare, divCur, annualInPos, taxRate, invested, costCur, value, portfolioValue, unrealized, yieldOnPrice, quantityAt, positionFromTransactions,
+    dueAt, cashBalance, valueSeries, portfolioHistory, periodReturn, category, dailyChange, xirr, performance, allocation, ymOf, addYM, closeAt, TYPES, dcaDue, dividendStopped, positionFor, positionFromEntries, isAccumulating, isPayer, dividendStatus, cashTotals, annualPerShare, divCur, annualInPos, taxRate, invested, costCur, value, portfolioValue, unrealized, yieldOnPrice, quantityAt, positionFromTransactions,
     buildEvents, amount, sumEvents, runRate, yieldOnCost, investedTotal, receivedBetween, yoy, monthlySeries, yearlySeries,
     forecast12, nextEvents, distribution, paymentKey, heldQtyFn, dividendProposals, toISO, parse, iso
   };

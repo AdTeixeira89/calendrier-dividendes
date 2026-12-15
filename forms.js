@@ -61,7 +61,9 @@ function openHoldingModal(id) {
     '<div class="row2">' + fld('Mois d\'un versement', '<select id="hMonth"><option value="">—</option>' + MOIS.map((mm, i) => opt(i + 1, mm, Number(dv.anchorMonth) === i + 1)).join('') + '</select>', 'Les autres mois sont déduits de la fréquence.', 'hMonth') +
     fld('Ce mois correspond à…', '<select id="hKind">' + opt('pay', 'la date de paiement', (dv.dateKind || 'pay') === 'pay') + opt('ex', 'la date de détachement', dv.dateKind === 'ex') + '</select>', 'Les données de marché donnent le détachement ; le paiement est estimé (détachement + délai habituel).', 'hKind') + '</div>' +
     '<div class="row2">' + fld('Jour de paiement (facultatif)', '<select id="hDay"><option value="">Inconnu</option>' + Array.from({ length: 31 }, (_, i) => opt(i + 1, i + 1, Number(dv.payDay) === i + 1)).join('') + '</select>', '', 'hDay') +
-    fld('Retenue à la source (%)', '<input type="number" id="hTax" min="0" max="100" step="any" inputmode="decimal" value="' + esc(dv.taxRate === null || dv.taxRate === undefined ? '' : dv.taxRate) + '" placeholder="facultatif">', 'Permet d\'estimer le net.', 'hTax') + '</div></div></div>' +
+    fld('Retenue à la source (%)', '<input type="number" id="hTax" min="0" max="100" step="any" inputmode="decimal" value="' + esc(dv.taxRate === null || dv.taxRate === undefined ? '' : dv.taxRate) + '" placeholder="facultatif">', 'Permet d\'estimer le net.', 'hTax') + '</div>' +
+    '<div class="row2">' + fld('Prime de fidélité (%)', '<input type="number" id="hLoyPct" min="0" max="100" step="any" inputmode="decimal" value="' + esc(dv.loyalty && dv.loyalty.pct > 0 ? dv.loyalty.pct : '') + '" placeholder="facultatif (ex. 10)">', 'Ex. Air Liquide : +10 % pour les actions au nominatif détenues depuis 2 ans. Appliquée seulement aux titres détenus assez longtemps (d\'après vos opérations) ; jamais devinée.', 'hLoyPct') +
+    fld('…détenus depuis (ans)', '<input type="number" id="hLoyYears" min="0.5" max="20" step="any" inputmode="decimal" value="' + esc(dv.loyalty && dv.loyalty.years > 0 ? dv.loyalty.years : 2) + '">', '', 'hLoyYears') + '</div></div></div>' +
     '<div class="modal-actions"><div class="btn-row">' + (ex ? '<button class="btn" type="button" id="hAnalyze">Analyser les dividendes</button>' : '') + (ex && Engine.category(ex) !== 'etf' ? '<button class="btn" type="button" id="hScan">Note de prix /10</button>' : '') + (ex ? '<button class="btn danger" type="button" id="hDel">' + icon('trash') + 'Supprimer</button>' : '') + (ex ? '<button class="btn" type="button" id="hBuys">Achats…</button>' : '') + (ex && Number(ex.quantity) > 0 ? '<button class="btn" type="button" id="hSell">Vendre / clôturer…</button>' : '') + '</div><div class="btn-row"><button class="btn" type="button" data-close>Annuler</button><button class="btn primary" type="button" id="hSave">Enregistrer</button></div></div>', { wide: true });
   const sync = () => {
     const acc = $('#hType', m).value === 'etf_acc', none = $('#hPays', m).value === '0';
@@ -184,6 +186,7 @@ function saveHoldingForm(m, ex) {
     { const dc = $('#hDivCur', m) ? $('#hDivCur', m).value : ''; if (dc && dc !== d.currency) dv.currency = dc; else delete dv.currency; }
     const mo = $('#hMonth', m).value; dv.anchorMonth = mo ? Number(mo) : null; dv.dateKind = $('#hKind', m).value;
     const day = $('#hDay', m).value; dv.payDay = day ? Number(day) : null; dv.taxRate = numOrNull($('#hTax', m).value);
+    { const lp = $('#hLoyPct', m) ? numOrNull($('#hLoyPct', m).value) : null, ly = $('#hLoyYears', m) ? numOrNull($('#hLoyYears', m).value) : null; if (lp > 0) dv.loyalty = { pct: lp, years: ly > 0 ? ly : 2 }; else delete dv.loyalty; }
   }
   if (none) dv.taxRate = numOrNull($('#hTax', m).value);
   // une saisie manuelle du dividende prime sur les créneaux automatiques (recalculés à la prochaine actualisation)
@@ -424,7 +427,8 @@ function provenanceHtml(p) {
   const rows = [['Courtier / compte', accountName(h && h.account)], ['Source', SOURCE_LABEL[p.source] || p.source || '—'], ['Fichier importé', o.file || (imp && imp.name) || '—'], ['Ligne(s) du fichier', o.line || '—'], ['Importé le', (o.at || (imp && imp.at)) ? fmtDate(String(o.at || imp.at).slice(0, 10)) : '—'], ['Identifiant', p.extId || '—']];
   fxDivRows(p).forEach((r) => rows.push(r));
   if (p.kind === 'rompu') rows.push(['Catégorie', 'Indemnisation des rompus : fractions d\'actions vendues lors d\'une attribution d\'actions gratuites, versées en espèces (ni dividende, ni action gratuite)']);
-  if (p.calculated) rows.push(['Calcul', 'versement calculé : quantité détenue la veille du détachement (' + (p.basis && p.basis.qty != null ? p.basis.qty : '—') + ') × dividende de marché (' + (p.basis && p.basis.perShare != null ? p.basis.perShare : '—') + ' par titre) — pas un relevé du courtier ; un relevé importé le remplacera']);
+  if (p.taxEstimated && p.tax != null) rows.push(['Retenue', 'estimée d\'après le taux saisi sur la position (pas un montant du courtier) ; remplacée par le relevé importé']);
+  if (p.calculated) rows.push(['Calcul', 'versement calculé : quantité détenue la veille du détachement (' + (p.basis && p.basis.qty != null ? p.basis.qty : '—') + ') × dividende de marché (' + (p.basis && p.basis.perShare != null ? p.basis.perShare : '—') + ' par titre)' + (p.basis && p.basis.bonus > 0 ? ' + prime de fidélité ' + p.basis.bonus + ' ' + (p.currency || '') : '') + ' — pas un relevé du courtier ; un relevé importé le remplacera']);
   if (p.revisions && p.revisions.length) rows.push(['Révisions', p.revisions.map((r) => fmtDate(String(r.at).slice(0, 10)) + ' (brut ' + r.before.gross + ')').join(' ; ')]);
   return '<details class="dg-cols" style="margin:8px 0"><summary>Provenance du versement</summary><div class="tbl-wrap"><table class="tbl"><tbody>' + rows.map((r) => '<tr><td class="muted">' + esc(r[0]) + '</td><td>' + esc(String(r[1])) + '</td></tr>').join('') + '</tbody></table></div></details>';
 }
@@ -486,6 +490,7 @@ function openPaymentModal(id, preset) {
     if (net === null && (tax !== null || fees !== null)) net = Math.round((gross - (tax || 0) - (fees || 0)) * 100) / 100;
     const np = Object.assign({}, p, { holdingId: $('#pH', m).value, ticker: h ? (h.displayTicker || h.ticker) : p.ticker, name: h ? h.name : p.name, payDate, exDate, qty: g('pQty') || 0, perShare: g('pPer'),
       gross, tax: tax === null ? null : Math.abs(tax), fees, net, currency: $('#pCur', m).value, verified: true, source: ex ? ex.source : 'manual' });
+    if (ex && ex.taxEstimated && !(tax === null ? ex.tax == null : ex.tax != null && Math.abs(Number(ex.tax)) === Math.abs(tax))) delete np.taxEstimated;      // retenue corrigée à la main : plus une estimation
     const dup = state.payments.find((x) => x.id !== np.id && Engine.paymentKey(x) === Engine.paymentKey(np));
     if (dup && !(await confirmDialog({ title: 'Versement identique déjà enregistré', body: 'Un versement du même actif, à la même date et pour le même montant existe déjà. Deux versements légitimes peuvent être identiques : l\'ajouter quand même ?', confirmLabel: 'Ajouter quand même' })).ok) return;
     const i = state.payments.findIndex((x) => x.id === np.id);

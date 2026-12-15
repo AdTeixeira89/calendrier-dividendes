@@ -214,8 +214,8 @@
       const uni = exUniverse(state, r.holdingId, (rows || []).filter((x) => x && x.holdingId === r.holdingId && x.exDate).map((x) => x.exDate));
       if (known.some((p) => covers(state, p, r, uni))) return;       // déjà couvert : même détachement, ou relevé sans date de détachement rattaché à celui-ci
       const p = { id: deps.uid(), holdingId: r.holdingId, ticker: r.ticker || '', name: r.name || '', exDate: r.exDate, payDate: null, qty: r.qty == null ? null : r.qty, perShare: r.perShare == null ? null : r.perShare,
-        gross: r2(num(r.gross)), tax: r.tax == null ? null : r2(num(r.tax)), fees: null, net: r.net == null ? null : r2(num(r.net)), currency: r.currency || 'EUR', source: 'manual', verified: true,
-        calculated: true, basis: { perShare: r.perShare == null ? null : r.perShare, qty: r.qty == null ? null : r.qty, from: 'market-history', at: now }, origin: { broker: deps.broker || '', file: 'calculé : quantité détenue × dividende de marché', at: now } };
+        gross: r2(num(r.gross)), tax: r.tax == null ? null : r2(num(r.tax)), taxEstimated: r.tax != null && r.taxEstimated !== false ? true : undefined, fees: null, net: r.net == null ? null : r2(num(r.net)), currency: r.currency || 'EUR', source: 'manual', verified: true,
+        calculated: true, basis: { perShare: r.perShare == null ? null : r.perShare, qty: r.qty == null ? null : r.qty, bonus: r.bonus > 0 ? r.bonus : undefined, from: 'market-history', at: now }, origin: { broker: deps.broker || '', file: 'calculé : quantité détenue × dividende de marché', at: now } };
       state.payments.push(p); known.push(p); added++; ids.push(p.id);
     });
     return { added, ids };
