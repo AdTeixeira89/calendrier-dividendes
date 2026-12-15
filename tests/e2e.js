@@ -415,6 +415,19 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
     const st = await storeOf(p); eq(st.payments.map((x) => [x.holdingId, x.account, x.payDate, x.gross]), [['tpea', 'pea', '2025-07-02', 34]], 'le dividende est maintenant sur la position du PEA (un seul versement)'); eq(st.transactions.length, 2, 'aucune opération en double'); eq(p.errors, [], 'aucune erreur JS');
   });
 
+  await test('import Trade Republic : types non reconnus, annulation de dividende et remboursement de retenue SIGNALÉS (non importés), vente à produit négatif conservée avec son signe, devise d\'origine gardée', async () => {
+    const H = 'datetime,date,account_type,category,type,asset_class,name,symbol,shares,price,amount,fee,tax,currency,original_amount,original_currency,fx_rate,description,transaction_id\n';
+    const csv = H + '2026-01-05T10:00:00Z,2026-01-05,DEFAULT,TRADING,BUY,STOCK,IonQ,US46222L1089,1,10,-10,-1,,EUR,-11.5,USD,1.15,Buy,b1\n2026-03-10T10:00:00Z,2026-03-10,DEFAULT,TRADING,SELL,STOCK,IonQ,US46222L1089,-1,,-1.28,-2,,EUR,,,,Sell,s1\n'
+      + '2026-03-11T10:00:00Z,2026-03-11,DEFAULT,CORPORATE_ACTION,STOCK_SPLIT,STOCK,IonQ,US46222L1089,1,,,,,EUR,,,,Split,x1\n2026-03-12T10:00:00Z,2026-03-12,DEFAULT,CASH,DIVIDEND,STOCK,IonQ,US46222L1089,1,,-5,,,EUR,,,,Cancel,d1\n2026-03-13T10:00:00Z,2026-03-13,DEFAULT,CASH,TAX_REFUND,STOCK,IonQ,US46222L1089,,,3,,,EUR,,,,Refund,t1\n';
+    const seed = Object.assign(SEED(0), { holdings: [], archive: [], transactions: [], payments: [] });
+    const p = await device({ guest: true, seed }); await p.open();
+    const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.evaluate(() => { openImportTransactions(); })]); await fc.setFiles(csvFile('tr.csv', csv)); await p.waitForSelector('#xGo');
+    const fl = await p.locator('#xFlag').innerText(); ok(/3 ligne\(s\)/.test(fl) && /STOCK_SPLIT/.test(fl) && /Annulation de dividende/.test(fl) && /Remboursement de retenue/.test(fl), 'lignes signalées : ' + fl.replace(/\n/g, ' | '));
+    await p.click('#xGo'); await p.waitForTimeout(1200);
+    const st = await storeOf(p); const sell = st.transactions.find((x) => x.type === 'sell'), buy = st.transactions.find((x) => x.type === 'buy');
+    eq([st.payments.length, sell.amountAcct, buy.origCurrency, buy.fxRate, buy.origAmount], [0, -1.28, 'USD', 1.15, -11.5], 'aucun dividende inventé ; produit négatif conservé ; devise et taux d\'origine gardés'); eq(p.errors, [], 'aucune erreur JS');
+  });
+
   await test('fiche « Achats » : achats importés en EUR sur une position cotée en DKK affichés en EUR (pas « DKK »)', async () => {
     const seed = Object.assign(SEED(0), { accounts: [{ id: 'pea', name: 'PEA Trade Republic' }], holdings: [{ id: 'n', ticker: 'NOVO', displayTicker: 'NOVO', isin: '', name: 'Novo Nordisk A/S', type: 'stock', instrumentType: 'EQUITY', currency: 'DKK', costCurrency: 'DKK', quantity: 40, avgCost: 413, price: 300, account: 'pea', logo: null, source: 'import-tx', addedAt: '2025-01-30', dividend: { none: true } }],
       transactions: [{ id: 't1', holdingId: 'n', date: '2025-01-30', type: 'buy', qty: 30, price: 81.11, fees: 1, currency: 'EUR', amountAcct: 2434.3, acctCur: 'EUR', source: 'csv', extId: 'a' }, { id: 't2', holdingId: 'n', date: '2025-04-07', type: 'buy', qty: 10, price: 56.94, fees: 1, currency: 'EUR', amountAcct: 570.4, acctCur: 'EUR', source: 'csv', extId: 'b' }] });
@@ -853,7 +866,7 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
   });
 
   await test('portefeuille : valeur, poids et performance vs PRU par actif et pour l\'ensemble ; actif sans PRU / sans cours traité proprement', async () => {
-    const seed = PSEED(3); seed.holdings[1].avgCost = 0; seed.holdings[2].price = null; seed.holdings[2].hist = null;
+    const seed = PSEED(3); seed.holdings[1].avgCost = null; seed.holdings[2].price = null; seed.holdings[2].hist = null;
     const p = await device({ guest: true, seed }); await p.open(); await p.evaluate(() => go('portfolio')); await p.waitForTimeout(300);
     const sum = (await p.locator('.sum-strip').innerText()).replace(/\n/g, ' | ');
     // h0 : 10 × 60 = 600 (coût 500, +100, +20 %) ; h1 : 700 sans PRU ; h2 : sans cours
@@ -891,7 +904,7 @@ async function chooseFile(page, clickSel, file) { const [fc] = await Promise.all
 
   await test('export CSV : positions, dividendes, transactions, valeur mensuelle — format tableur FR, valeurs justes, formules neutralisées, relisible par l\'import', async () => {
     const seed = PSEED(3); const y = new Date().getFullYear();
-    seed.holdings[0].name = '=HYPERLINK("http://x")'; seed.holdings[1].avgCost = 0; seed.holdings[0].dividend = { lastAmount: 1, anchorMonth: 3, frequency: 'quarterly', dateKind: 'ex' };
+    seed.holdings[0].name = '=HYPERLINK("http://x")'; seed.holdings[1].avgCost = null; seed.holdings[0].dividend = { lastAmount: 1, anchorMonth: 3, frequency: 'quarterly', dateKind: 'ex' };
     seed.payments = [{ id: 'p1', holdingId: 'h0', ticker: 'T0', name: 'Société 0', payDate: y + '-03-10', qty: 10, perShare: 1.5, gross: 15, tax: 3, net: 12, currency: 'EUR', source: 'manual', verified: true }];
     seed.transactions = [{ id: 't1', holdingId: 'h0', ticker: 'T0', name: 'Société 0', date: y + '-01-05', type: 'buy', qty: 10, price: 50.5, fees: 1, currency: 'EUR', source: 'csv' }];
     const p = await device({ guest: true, seed }); await p.open(); await p.evaluate(() => go('portfolio')); await p.waitForTimeout(250);

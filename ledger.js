@@ -1242,7 +1242,7 @@
   const CASH_ONLY = /\b(deposit|depot|withdraw|retrait|interest|interet|card|carte|transfer|virement|inbound|outbound|cashback|referral|parrainage|payin|payout|top up|topup|fee only|tax payment)\b/;
   const POSITION_IMPACT = /split|merger|fusion|spin|gratuit|free|bonus|stock dividend|exchange|echange|conversion|reverse|transfer in|transfer out|delivery|livraison|subscription|souscription|rights|droits/;
   function classifyRow(typeStr, catStr, descStr, nrm) {
-    nrm = nrm || norm; const ty = nrm(typeStr), t = ty + ' ' + nrm(catStr), d = nrm(descStr);
+    const n0 = nrm || norm; nrm = (x) => n0(x).replace(/[_\-]+/g, ' ').trim(); const ty = nrm(typeStr), t = ty + ' ' + nrm(catStr), d = nrm(descStr);
     if (/tax refund|remboursement.*(impot|retenue|taxe)|refund.*tax|withholding.*refund|steuererstattung/.test(t + ' ' + d)) return 'tax_refund';
     if (/reinvest|drip|wiederanlage/.test(t + ' ' + d)) return 'buy';                      // dividende réinvesti = achat de titres, pas un dividende
     if (/dividend|dividende|coupon|distribution|ausschuttung/.test(t)) return 'dividend';
@@ -1263,7 +1263,7 @@
       const ext = String(g(r, 'id') || '').trim();
       const flag = (k, extra) => out.flagged.push(Object.assign({ kind: k, type: typeRaw, name: name || sym, date, line, amount: isNaN(amountRaw) ? null : amountRaw, id: ext || null }, extra || {}));
       if (kind === 'cash') { out.skipped++; return; }
-      if (kind === 'unrecognized') { flag('unrecognized', { impactsPosition: POSITION_IMPACT.test(nrm(typeRaw) + ' ' + nrm(g(r, 'cat'))) }); return; }
+      if (kind === 'unrecognized') { flag('unrecognized', { impactsPosition: POSITION_IMPACT.test(nrm(typeRaw).replace(/[_\-]+/g, ' ') + ' ' + nrm(g(r, 'cat')).replace(/[_\-]+/g, ' ')) }); return; }
       if (kind === 'tax_refund') { flag('tax_refund'); return; }
       if (!date || (!sym && !name)) { out.bad++; return; }
       const orig = cols.orig >= 0 && (String(g(r, 'orig')).trim() !== '' || String(g(r, 'ocur')).trim() !== '' || String(g(r, 'fx')).trim() !== '') ? { amount: isNaN(pn(g(r, 'orig'))) ? null : pn(g(r, 'orig')), currency: String(g(r, 'ocur') || '').trim().toUpperCase() || null, fx: isNaN(pn(g(r, 'fx'))) ? null : pn(g(r, 'fx')) } : null;

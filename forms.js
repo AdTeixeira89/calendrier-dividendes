@@ -742,7 +742,7 @@ function classifyPositions(rows, hIdx, c) {
     keys.add(tk.toUpperCase()); if (name) names.add(norm(name));
     const cur = c.cu >= 0 ? String(r[c.cu] || '').trim().toUpperCase() : '';
     fresh.push({ id: uid(), ticker: tk, displayTicker: tk.toUpperCase(), isin: Market.isISIN(tk) ? tk.toUpperCase() : '', name, type: 'stock', quantity: qty,
-      avgCost: c.cc >= 0 && !isNaN(parseNum(r[c.cc])) ? parseNum(r[c.cc]) : null, currency: /^[A-Z]{3}$/.test(cur) ? cur : baseCur(), account: c.acc, logo: null, source: 'import', addedAt: todayISO(),
+      avgCost: c.cc >= 0 && parseNum(r[c.cc]) > 0 ? parseNum(r[c.cc]) : null,       // fichier de positions : 0 = prix de revient non fourni par le courtier → inconnu currency: /^[A-Z]{3}$/.test(cur) ? cur : baseCur(), account: c.acc, logo: null, source: 'import', addedAt: todayISO(),
       dividend: { lastAmount: null, anchorMonth: null, frequency: 'quarterly', dateKind: 'pay', none: false } });
   });
   return { fresh, dups, bad, dateLike, yearLike };
@@ -753,43 +753,8 @@ function classifyPositions(rows, hIdx, c) {
    Colonnes reconnues automatiquement par leur nom d'en-tête ; l'utilisateur
    vérifie le résultat dans l'aperçu avant l'import.
    =============================================================== */
-function classifyTx(typeStr, catStr) {
-  const t = norm(typeStr) + ' ' + norm(catStr);
-  if (/dividend|dividende|coupon|distribution|ausschuttung/.test(t)) return 'dividend';
-  if (/\b(sell|vente|verkauf|cession)\b/.test(t)) return 'sell';
-  if (/\b(buy|achat|kauf|purchase|acquisition|saveback|savings plan|plan d.epargne|sparplan|round up|stock perk)\b/.test(t)) return 'buy';
-  return 'other';
-}
 async function openImportTransactions() { return routeImport('generic'); }
-function txFromRows(rows, hIdx, cols, opts) {
-  const out = { buys: [], sells: [], dividends: [], skipped: 0, bad: 0 };
-  const g = (r, k) => cols[k] >= 0 ? r[cols[k]] : '';
-  rows.slice(hIdx + 1).forEach((r, ri) => {
-    const kind = classifyTx(g(r, 'type'), g(r, 'cat'));
-    if (kind === 'other') { out.skipped++; return; }
-    const date = parseDateLoose(g(r, 'date')); const sym = String(g(r, 'sym') || '').trim();
-    const name = String(g(r, 'name') || '').trim(); const cur = String(g(r, 'cur') || '').trim().toUpperCase();
-    const amount = Math.abs(parseNum(g(r, 'amount'))), shares = Math.abs(parseNum(g(r, 'shares'))), price = Math.abs(parseNum(g(r, 'price')));
-    const fee = Math.abs(parseNum(g(r, 'fee'))) || 0, tax = cols.tax >= 0 && String(g(r, 'tax')).trim() !== '' ? Math.abs(parseNum(g(r, 'tax'))) : null;
-    const ext = String(g(r, 'id') || '').trim();
-    if (!date || (!sym && !name)) { out.bad++; return; }
-    const base = { date, sym, name, currency: /^[A-Z]{3}$/.test(cur) ? cur : null, ext, line: hIdx + ri + 2, acct: String(g(r, 'acct') || '').trim().toUpperCase() };
-    if (kind === 'dividend') {
-      if (isNaN(amount) || !amount) { out.bad++; return; }
-      let gross, net, taxv = tax && !isNaN(tax) ? tax : null;
-      if (opts.divMode === 'gross') { gross = amount; net = taxv !== null ? Math.round((gross - taxv) * 100) / 100 : null; }
-      else { net = amount; gross = Math.round((net + (taxv || 0)) * 100) / 100; }
-      out.dividends.push(Object.assign(base, { gross, net, tax: taxv, shares: isNaN(shares) ? null : shares, basis: opts.divMode === 'gross' ? 'gross' : 'net' }));
-    } else {
-      let qty = isNaN(shares) ? NaN : shares, pr = isNaN(price) ? NaN : price;
-      if ((isNaN(qty) || !qty) && !isNaN(amount) && pr) qty = amount / pr;
-      if ((isNaN(pr) || !pr) && qty && !isNaN(amount)) pr = amount / qty;
-      if (!qty || isNaN(qty) || isNaN(pr)) { out.bad++; return; }
-      (kind === 'buy' ? out.buys : out.sells).push(Object.assign(base, { qty, price: pr, fees: fee }));
-    }
-  });
-  return out;
-}
+function txFromRows(rows, hIdx, cols, opts) { return Ledger.txFromRows(rows, hIdx, cols, opts, { parseNum, parseDate: parseDateLoose, norm }); }
 function renderTxMapping(rows, hIdx, prev) {
   const head = rows[hIdx] || [], n = Math.max.apply(null, rows.map((r) => r.length)); while (head.length < n) head.push('');
   const G = (k, kws) => prev[k] !== undefined ? prev[k] : guessCol(head, kws);
@@ -809,18 +774,19 @@ function renderTxMapping(rows, hIdx, prev) {
     fld('Le montant d\'un dividende est…', '<select id="xmode">' + opt('gross', 'le brut (avant retenue) — cas Trade Republic', divMode === 'gross') + opt('net', 'le net reçu (après retenue)', divMode === 'net') + '</select>', 'Détermine le calcul du brut et du net enregistrés.', 'xmode') +
     fld('Type de compte (facultatif)', colSelect('xacct', head, sel.acct), 'Ex. « PEA » ou « DEFAULT » (CTO) chez Trade Republic : chaque type est rangé dans le portefeuille choisi.', 'xacct') + '<div id="xAccMap"></div>' +
     fld('Portefeuille pour les nouveaux actifs', '<select id="xacc">' + state.accounts.map((a) => opt(a.id, a.name, (view.account !== 'all' ? view.account : state.accounts[0].id) === a.id)).join('') + '</select>', '', 'xacc') +
-    '<div id="xSummary" class="notice info" style="margin-top:6px"></div><div id="xPrev"></div>' +
+    '<div id="xSummary" class="notice info" style="margin-top:6px"></div><div id="xFlag"></div><div id="xPrev"></div>' +
     '<label class="chk"><input type="checkbox" id="xNew" checked><span>Créer les actifs qui ne sont pas encore dans le portefeuille (quantité et prix de revient calculés)</span></label>' +
     '<label class="chk"><input type="checkbox" id="xUpd"><span>Mettre aussi à jour la quantité et le prix de revient des actifs existants (seulement si le fichier couvre tout l\'historique)</span></label>' +
     '<div class="modal-actions"><span></span><div class="btn-row"><button class="btn" type="button" data-close>Annuler</button><button class="btn primary" type="button" id="xGo">Importer</button></div></div>', { wide: true });
-  const cols = () => { const c = {}; ['date', 'type', 'cat', 'sym', 'name', 'shares', 'price', 'amount', 'fee', 'tax', 'cur', 'id', 'acct'].forEach((k) => { c[k] = Number($('#x' + k, m).value); }); return c; };
+  const cols = () => { const c = {}; ['date', 'type', 'cat', 'sym', 'name', 'shares', 'price', 'amount', 'fee', 'tax', 'cur', 'id', 'acct'].forEach((k) => { c[k] = Number($('#x' + k, m).value); });
+    const byName = (n) => head.findIndex((x) => norm(x).replace(/[_\-]+/g, ' ').trim() === n); c.orig = byName('original amount'); c.ocur = byName('original currency'); c.fx = byName('fx rate'); c.desc = byName('description'); return c; };
   const accMap = Object.assign({}, prev.accMap || {}); let relinkOn = prev.relink !== false;
   const guessAcct = (v) => {
     const pea = state.accounts.find((a) => /\bpea\b/i.test(a.name)), cto = state.accounts.find((a) => !/\bpea\b/i.test(a.name) && /cto|compte.?titres|trade/i.test(a.name));
     if (v === 'PEA' && pea) return pea.id; if ((v === 'DEFAULT' || v === 'CTO') && cto) return cto.id; return null;
   };
   const refresh = () => {
-    const parsed = txFromRows(rows, hIdx, cols(), { divMode: $('#xmode', m).value });
+    const parsed = txFromRows(rows, hIdx, cols(), { divMode: $('#xmode', m).value, isTR });
     {
       const all = [].concat(parsed.buys, parsed.sells, parsed.dividends), vals = Array.from(new Set(all.map((r) => r.acct).filter(Boolean))), box = $('#xAccMap', m), defAcc = $('#xacc', m).value;
       vals.forEach((v) => { if (!accMap[v] || !state.accounts.some((a) => a.id === accMap[v])) accMap[v] = guessAcct(v) || defAcc; });
@@ -844,6 +810,11 @@ function renderTxMapping(rows, hIdx, prev) {
       $$('[data-av]', box).forEach((sl) => { sl.onchange = () => { accMap[sl.dataset.av] = sl.value; refresh(); }; });
     }
     $('#xSummary', m).innerHTML = '<span><b>' + parsed.buys.length + '</b> achat(s) · <b>' + parsed.sells.length + '</b> vente(s) · <b>' + parsed.dividends.length + '</b> dividende(s) détecté(s)' + (parsed.skipped ? ' · ' + parsed.skipped + ' autre(s) opération(s) ignorée(s) (dépôts, intérêts, cartes…)' : '') + (parsed.bad ? ' · ' + parsed.bad + ' ligne(s) illisible(s)' : '') + '</span>';
+    { const fl = parsed.flagged || [], box = $('#xFlag', m); if (box) {
+      const LAB = { unrecognized: 'Type non reconnu', dividend_cancel: 'Annulation de dividende', tax_refund: 'Remboursement de retenue à la source' }, groups = new Map();
+      fl.forEach((f) => { const k = f.kind + '|' + f.type; const e = groups.get(k) || { kind: f.kind, type: f.type, n: 0, impacts: false, rows: [] }; e.n++; e.impacts = e.impacts || !!f.impactsPosition; if (e.rows.length < 3) e.rows.push((f.name || '—') + (f.date ? ' · ' + fmtDate(f.date) : '') + (f.amount != null ? ' · ' + f.amount : '')); groups.set(k, e); });
+      box.innerHTML = groups.size ? '<div class="notice warn" style="margin:6px 0"><span><b>' + fl.length + ' ligne(s) du fichier NE SERONT PAS importées</b> (rien n\'est ignoré en silence) :</span><ul style="margin:6px 0 0 18px">' + Array.from(groups.values()).map((e) => '<li><b>' + esc(LAB[e.kind] || e.kind) + '</b> « ' + esc(e.type || '—') + ' » × ' + e.n + (e.impacts ? ' — <b>peut changer la quantité ou le prix de revient</b> : à saisir ou contrôler à la main' : '') + '<br><span class="muted">' + esc(e.rows.join(' ; ')) + (e.n > e.rows.length ? '…' : '') + '</span></li>').join('') + '</ul></div>' : '';
+    } }
     const sample = parsed.dividends.slice(0, 4).map((d) => '<tr><td>' + esc(d.date) + '</td><td>' + esc(d.name || d.sym) + '</td><td class="r">' + fmtMoney(d.gross, d.currency || 'EUR') + '</td><td class="r">' + (d.tax === null ? '—' : fmtMoney(d.tax, d.currency || 'EUR')) + '</td><td class="r">' + (d.net === null ? '—' : fmtMoney(d.net, d.currency || 'EUR')) + '</td></tr>').join('');
     $('#xPrev', m).innerHTML = sample ? '<div class="sec">Dividendes — aperçu (brut / retenue / net)</div><div class="tbl-wrap"><table class="tbl"><tbody>' + sample + '</tbody></table></div>' : '';
     return parsed;
@@ -889,9 +860,11 @@ function commitTransactions(p, o) {
     if (r.kind === 'dividend') {
       const qty = r.shares || Engine.quantityAt(state, h, r.date) || h.quantity;
       incoming.push({ account: h.account, holdingId: h.id, isin: h.isin || '', name: h.name || r.name, ticker: h.displayTicker || h.ticker, payDate: r.date, currency: r.currency || h.currency, gross: r.gross, tax: r.tax, net: r.net, qty,
-        perShare: r.shares ? Math.round(r.gross / r.shares * 10000) / 10000 : null, source: 'csv', brokerId: r.ext || null, amountBasis: r.basis, origin: { broker: accountName(h.account), file: lastImportName, line: r.line || null } });
+        perShare: r.shares ? Math.round(r.gross / r.shares * 10000) / 10000 : null, source: 'csv', brokerId: r.ext || null, amountBasis: r.basis, origAmount: r.orig && r.orig.amount != null ? r.orig.amount : undefined, origCurrency: r.orig && r.orig.currency ? r.orig.currency : undefined, fxRate: r.orig && r.orig.fx != null ? r.orig.fx : undefined, origin: { broker: accountName(h.account), file: lastImportName, line: r.line || null } });
     } else {
       const tx = { id: uid(), holdingId: h.id, ticker: h.displayTicker || h.ticker, name: h.name || r.name, date: r.date, type: r.kind, qty: r.qty, price: r.price, fees: r.fees || 0, currency: r.currency || h.currency, source: 'csv', extId: r.ext || undefined };
+      if (r.netAmount != null) { tx.amountAcct = r.netAmount; tx.acctCur = r.currency || h.currency; }       // produit net négatif (frais > produit) : signe conservé
+      if (r.orig) { if (r.orig.amount != null) tx.origAmount = r.orig.amount; if (r.orig.currency) tx.origCurrency = r.orig.currency; if (r.orig.fx != null) tx.fxRate = r.orig.fx; }
       const key = r.ext || [tx.type, tx.date, tx.holdingId, tx.qty, tx.price].join('|');
       const ex = r.ext && byExtId.get(r.ext);           // même identifiant du courtier : c'est la même opération
       if (txKeys.has(key) && o.relink && ex && ex.holdingId !== h.id && !ex.movedFrom) {      // déjà présente mais rattachée à une AUTRE position (doublon d'un ancien import) : rattachée à la bonne ; jamais si l'utilisateur l'a déplacée lui-même
@@ -926,6 +899,7 @@ function commitTransactions(p, o) {
   closedNow.forEach((h) => Ledger.archiveKept(state, h.id, { uid, today: todayISO() }));
   saveState(); closeModal(); renderPage();
   const msg = [newTx.length + ' opération(s)', 'dividendes : ' + dv.fresh + ' nouveau(x), ' + (dv.known + dv.adopted) + ' déjà connu(s), ' + dv.updated + ' corrigé(s)/mis à jour, ' + dv.ignored + ' ignoré(s)' + (dv.repeated ? ', ' + dv.repeated + ' identifiant(s) courtier répété(s) dans le fichier (conservés tous)' : '')];
+  if (p.flagged && p.flagged.length) msg.push(p.flagged.length + ' ligne(s) signalée(s) NON importée(s) (type non reconnu, annulation ou remboursement)');
   if (created.length - closedNow.length) msg.push((created.length - closedNow.length) + ' actif(s) créé(s)');
   if (closedNow.length) msg.push(closedNow.length + ' position(s) soldée(s) rangée(s) dans « Clôturées »');
   if (reopened.length) msg.push(reopened.length + ' position(s) clôturée(s) rouverte(s) : ' + reopened.join(', '));
